@@ -1,0 +1,7 @@
+C:\Users\leliu\Desktop\motor_test_48V\motor_test.cydsn\motor_test.cyprj|72152376-93da-4b51-afc2-5a603b18d0ed
+C:\Program Files (x86)\Cypress\PSoC Creator\4.4\PSoC Creator\psoc\content\default\CyAnnotationLibrary\CyAnnotationLibrary.cylib\CyAnnotationLibrary.cyprj|ba354e5f-6706-4801-bf31-11aa9b6263f9
+C:\Users\leliu\Documents\PSoC Creator\4.4\Downloads ( 4.4).cylib\Downloads ( 4.4).cyprj|dd14cb5e-9e0d-4f4a-9ca0-8c4f3941ff5f
+C:\Users\leliu\Documents\PSoC Creator\4.2\Downloads ( 4.2).cylib\Downloads ( 4.2).cyprj|f97507c7-7138-4972-b8ff-2585face3d9b
+C:\Program Files (x86)\Cypress\PSoC Creator\4.4\PSoC Creator\psoc\content\cycomponentlibraryupdates\CyComponentLibraryUpdates.cylib\CyComponentLibraryUpdates.cyprj|2ec55c33-0db1-4f4a-963c-a9e35b3626b2
+C:\Program Files (x86)\Cypress\PSoC Creator\4.4\PSoC Creator\psoc\content\cycomponentlibrary\CyComponentLibrary.cylib\CyComponentLibrary.cyprj|fe1e4100-5e3e-47e6-bcc1-c77cea754196
+C:\Program Files (x86)\Cypress\PSoC Creator\4.4\PSoC Creator\psoc\content\cyprimitives\CyPrimitives.cylib\CyPrimitives.cyprj|c545d617-9738-4522-9982-8e1ea3e8cac3

@@ -1,0 +1,4637 @@
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 1
+
+
+   1              		.syntax unified
+   2              		.cpu cortex-m0
+   3              		.fpu softvfp
+   4              		.eabi_attribute 20, 1
+   5              		.eabi_attribute 21, 1
+   6              		.eabi_attribute 23, 3
+   7              		.eabi_attribute 24, 1
+   8              		.eabi_attribute 25, 1
+   9              		.eabi_attribute 26, 1
+  10              		.eabi_attribute 30, 1
+  11              		.eabi_attribute 34, 0
+  12              		.eabi_attribute 18, 4
+  13              		.thumb
+  14              		.syntax unified
+  15              		.file	"main.c"
+  16              		.text
+  17              	.Ltext0:
+  18              		.cfi_sections	.debug_frame
+  19              		.global	__aeabi_ui2f
+  20              		.global	__aeabi_fdiv
+  21              		.global	__aeabi_fmul
+  22              		.global	__aeabi_fcmpgt
+  23              		.global	__aeabi_fcmplt
+  24              		.global	__aeabi_idivmod
+  25              		.global	__aeabi_fadd
+  26              		.global	__aeabi_i2f
+  27              		.section	.text.TCPWM_Capture_ISR,"ax",%progbits
+  28              		.align	2
+  29              		.global	TCPWM_Capture_ISR
+  30              		.code	16
+  31              		.thumb_func
+  32              		.type	TCPWM_Capture_ISR, %function
+  33              	TCPWM_Capture_ISR:
+  34              	.LFB39:
+  35              		.file 1 "main.c"
+   1:main.c        **** /* ========================================
+   2:main.c        ****  *
+   3:main.c        ****  * Copyright YOUR COMPANY, THE YEAR
+   4:main.c        ****  * All Rights Reserved
+   5:main.c        ****  * UNPUBLISHED, LICENSED SOFTWARE.
+   6:main.c        ****  *
+   7:main.c        ****  * CONFIDENTIAL AND PROPRIETARY INFORMATION
+   8:main.c        ****  * WHICH IS THE PROPERTY OF your company.
+   9:main.c        ****  *
+  10:main.c        ****  * ========================================
+  11:main.c        **** */
+  12:main.c        **** #include "project.h"
+  13:main.c        **** #include <stdio.h>
+  14:main.c        **** #include <string.h>
+  15:main.c        **** 
+  16:main.c        **** // Defines for True/Faulse
+  17:main.c        **** #ifndef TRUE
+  18:main.c        ****     #define TRUE 1 90
+  19:main.c        **** #endif
+  20:main.c        **** #ifndef FALSE
+  21:main.c        ****     #define FALSE 0
+  22:main.c        **** #endif
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 2
+
+
+  23:main.c        **** 
+  24:main.c        **** volatile float current_rpm = 0;
+  25:main.c        **** volatile float current_fg_freq = 0;
+  26:main.c        **** float target_rpm = 0;
+  27:main.c        **** 
+  28:main.c        **** // 添加FG信号滤波
+  29:main.c        **** #define FG_FILTER_SIZE 20  // 从15增加到20
+  30:main.c        **** static float rpm_history[FG_FILTER_SIZE] = {0};
+  31:main.c        **** static uint8_t rpm_history_index = 0;
+  32:main.c        **** static uint8_t rpm_history_valid_count = 0;
+  33:main.c        **** 
+  34:main.c        **** // 调试变量：用于显示原始FG数据
+  35:main.c        **** uint32_t debug_period = 0;
+  36:main.c        **** float debug_instant_rpm = 0;
+  37:main.c        **** 
+  38:main.c        **** uint16_t Debug_Uart_Send_timer_reload = 200;   //measurement rate should below 10S
+  39:main.c        **** uint16_t Speed_Control_Timer_Reload = 20;  // 速度控制周期 100ms (20 * 5ms)
+  40:main.c        **** 
+  41:main.c        **** uint16_t Speed_Button_Debounce_Timer_Reload = 0;
+  42:main.c        **** uint8_t speed_button_flag = 0;
+  43:main.c        **** uint8_t speed_button_toggle = FALSE;
+  44:main.c        **** 
+  45:main.c        **** uint8_t speed_button_state = 0;
+  46:main.c        **** 
+  47:main.c        **** /* For GCC compiler revise _write() function for printf functionality */
+  48:main.c        **** int _write(int file, char *ptr, int len)
+  49:main.c        **** {
+  50:main.c        ****     int i;
+  51:main.c        ****     file = file;
+  52:main.c        ****     for (i = 0; i < len; i++)
+  53:main.c        ****     {
+  54:main.c        ****         UART_Debug_UartPutChar(*ptr++);
+  55:main.c        ****     }
+  56:main.c        ****     return len;
+  57:main.c        **** }
+  58:main.c        **** void Five_ms_ISR(){
+  59:main.c        ****     if(Speed_Button_Debounce_Timer_Reload)            Speed_Button_Debounce_Timer_Reload--;
+  60:main.c        ****     if(Debug_Uart_Send_timer_reload)                  Debug_Uart_Send_timer_reload--;
+  61:main.c        ****     if(Speed_Control_Timer_Reload)                    Speed_Control_Timer_Reload--;
+  62:main.c        **** }
+  63:main.c        **** 
+  64:main.c        **** void SysTickISRCallback(){// 1ms interrupt service routing
+  65:main.c        ****     
+  66:main.c        ****     static unsigned char FiveMsCount = 0;
+  67:main.c        ****     FiveMsCount ++;
+  68:main.c        ****     if(FiveMsCount == 5)
+  69:main.c        ****     {
+  70:main.c        ****         FiveMsCount = 0;
+  71:main.c        ****         Five_ms_ISR();
+  72:main.c        ****     }
+  73:main.c        **** }
+  74:main.c        **** 
+  75:main.c        **** CY_ISR(TCPWM_Capture_ISR)
+  76:main.c        **** {
+  36              		.loc 1 76 0
+  37              		.cfi_startproc
+  38              		@ args = 0, pretend = 0, frame = 0
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 3
+
+
+  39              		@ frame_needed = 0, uses_anonymous_args = 0
+  40 0000 70B5     		push	{r4, r5, r6, lr}
+  41              		.cfi_def_cfa_offset 16
+  42              		.cfi_offset 4, -16
+  43              		.cfi_offset 5, -12
+  44              		.cfi_offset 6, -8
+  45              		.cfi_offset 14, -4
+  77:main.c        ****     static uint32_t last_capture = 0;
+  78:main.c        ****     uint32_t current_capture = Timer_ReadCapture();
+  46              		.loc 1 78 0
+  47 0002 FFF7FEFF 		bl	Timer_ReadCapture
+  48              	.LVL0:
+  49 0006 0500     		movs	r5, r0
+  50              	.LVL1:
+  79:main.c        ****     
+  80:main.c        ****     Timer_ClearInterrupt(Timer_INTR_MASK_CC_MATCH);
+  51              		.loc 1 80 0
+  52 0008 0220     		movs	r0, #2
+  53              	.LVL2:
+  54 000a FFF7FEFF 		bl	Timer_ClearInterrupt
+  55              	.LVL3:
+  81:main.c        ****     
+  82:main.c        ****     uint32_t period;
+  83:main.c        ****     
+  84:main.c        ****     if(current_capture >= last_capture) {
+  56              		.loc 1 84 0
+  57 000e 2E4B     		ldr	r3, .L12
+  58 0010 1C68     		ldr	r4, [r3]
+  59 0012 A542     		cmp	r5, r4
+  60 0014 01D3     		bcc	.L2
+  85:main.c        ****         period = current_capture - last_capture;
+  61              		.loc 1 85 0
+  62 0016 2C1B     		subs	r4, r5, r4
+  63              	.LVL4:
+  64 0018 04E0     		b	.L3
+  65              	.LVL5:
+  66              	.L2:
+  86:main.c        ****     } else {
+  87:main.c        ****         period = (0xFFFF - last_capture) + current_capture + 1;
+  67              		.loc 1 87 0
+  68 001a 2C1B     		subs	r4, r5, r4
+  69 001c 8023     		movs	r3, #128
+  70 001e 5B02     		lsls	r3, r3, #9
+  71 0020 9C46     		mov	ip, r3
+  72 0022 6444     		add	r4, r4, ip
+  73              	.LVL6:
+  74              	.L3:
+  88:main.c        ****     }
+  89:main.c        **** 
+  90:main.c        ****     last_capture = current_capture;
+  75              		.loc 1 90 0
+  76 0024 284B     		ldr	r3, .L12
+  77 0026 1D60     		str	r5, [r3]
+  91:main.c        **** 
+  92:main.c        ****     // 扩大period范围以支持低速
+  93:main.c        ****     // 592 RPM = 49 Hz，period约 = 1000000/49 ≈ 20400
+  94:main.c        ****     // 1488 RPM = 124 Hz，period约 = 1000000/124 ≈ 8065
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 4
+
+
+  95:main.c        ****     
+  96:main.c        ****     if(period > 50 && period < 30000) {  // 扩大到30000
+  78              		.loc 1 96 0
+  79 0028 284A     		ldr	r2, .L12+4
+  80 002a 2300     		movs	r3, r4
+  81 002c 333B     		subs	r3, r3, #51
+  82 002e 9342     		cmp	r3, r2
+  83 0030 48D8     		bhi	.L1
+  84              	.LBB2:
+  97:main.c        ****         float instant_freq = (float)1000000 / period;
+  85              		.loc 1 97 0
+  86 0032 2000     		movs	r0, r4
+  87 0034 FFF7FEFF 		bl	__aeabi_ui2f
+  88              	.LVL7:
+  89 0038 011C     		adds	r1, r0, #0
+  90 003a 2548     		ldr	r0, .L12+8
+  91 003c FFF7FEFF 		bl	__aeabi_fdiv
+  92              	.LVL8:
+  98:main.c        ****         float instant_rpm = instant_freq * 12;
+  93              		.loc 1 98 0
+  94 0040 2449     		ldr	r1, .L12+12
+  95 0042 FFF7FEFF 		bl	__aeabi_fmul
+  96              	.LVL9:
+  97 0046 051C     		adds	r5, r0, #0
+  98              	.LVL10:
+  99:main.c        ****         
+ 100:main.c        ****         debug_period = period;
+  99              		.loc 1 100 0
+ 100 0048 1F4B     		ldr	r3, .L12
+ 101 004a 5C60     		str	r4, [r3, #4]
+ 101:main.c        ****         debug_instant_rpm = instant_rpm;
+ 102              		.loc 1 101 0
+ 103 004c 9860     		str	r0, [r3, #8]
+ 102:main.c        ****         
+ 103:main.c        ****         // 扩大RPM范围
+ 104:main.c        ****         if(instant_rpm > 300 && instant_rpm < 2000) {
+ 104              		.loc 1 104 0
+ 105 004e 2249     		ldr	r1, .L12+16
+ 106 0050 FFF7FEFF 		bl	__aeabi_fcmpgt
+ 107              	.LVL11:
+ 108 0054 0028     		cmp	r0, #0
+ 109 0056 35D0     		beq	.L1
+ 110              		.loc 1 104 0 is_stmt 0 discriminator 1
+ 111 0058 2049     		ldr	r1, .L12+20
+ 112 005a 281C     		adds	r0, r5, #0
+ 113 005c FFF7FEFF 		bl	__aeabi_fcmplt
+ 114              	.LVL12:
+ 115 0060 0028     		cmp	r0, #0
+ 116 0062 2FD0     		beq	.L1
+ 117              	.LBB3:
+ 105:main.c        ****             // 滑动平均滤波
+ 106:main.c        ****             rpm_history[rpm_history_index] = instant_rpm;
+ 118              		.loc 1 106 0 is_stmt 1
+ 119 0064 184C     		ldr	r4, .L12
+ 120              	.LVL13:
+ 121 0066 207B     		ldrb	r0, [r4, #12]
+ 122 0068 8300     		lsls	r3, r0, #2
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 5
+
+
+ 123 006a E318     		adds	r3, r4, r3
+ 124 006c 1D61     		str	r5, [r3, #16]
+ 107:main.c        ****             rpm_history_index = (rpm_history_index + 1) % FG_FILTER_SIZE;
+ 125              		.loc 1 107 0
+ 126 006e 0130     		adds	r0, r0, #1
+ 127 0070 1421     		movs	r1, #20
+ 128 0072 FFF7FEFF 		bl	__aeabi_idivmod
+ 129              	.LVL14:
+ 130 0076 2173     		strb	r1, [r4, #12]
+ 108:main.c        ****             
+ 109:main.c        ****             if(rpm_history_valid_count < FG_FILTER_SIZE) {
+ 131              		.loc 1 109 0
+ 132 0078 6023     		movs	r3, #96
+ 133 007a E35C     		ldrb	r3, [r4, r3]
+ 134 007c 132B     		cmp	r3, #19
+ 135 007e 02D8     		bhi	.L7
+ 110:main.c        ****                 rpm_history_valid_count++;
+ 136              		.loc 1 110 0
+ 137 0080 0133     		adds	r3, r3, #1
+ 138 0082 6022     		movs	r2, #96
+ 139 0084 A354     		strb	r3, [r4, r2]
+ 140              	.L7:
+ 141              	.LVL15:
+ 142              	.LBB4:
+ 111:main.c        ****             }
+ 112:main.c        ****             
+ 113:main.c        ****             // 计算平均值
+ 114:main.c        ****             float sum = 0;
+ 115:main.c        ****             for(uint8_t i = 0; i < rpm_history_valid_count; i++) {
+ 143              		.loc 1 115 0
+ 144 0086 0024     		movs	r4, #0
+ 145              	.LBE4:
+ 114:main.c        ****             for(uint8_t i = 0; i < rpm_history_valid_count; i++) {
+ 146              		.loc 1 114 0
+ 147 0088 0025     		movs	r5, #0
+ 148              	.LVL16:
+ 149              	.LBB5:
+ 150              		.loc 1 115 0
+ 151 008a 09E0     		b	.L8
+ 152              	.LVL17:
+ 153              	.L9:
+ 116:main.c        ****                 sum += rpm_history[i];
+ 154              		.loc 1 116 0 discriminator 3
+ 155 008c A300     		lsls	r3, r4, #2
+ 156 008e 0E4A     		ldr	r2, .L12
+ 157 0090 D318     		adds	r3, r2, r3
+ 158 0092 1969     		ldr	r1, [r3, #16]
+ 159 0094 281C     		adds	r0, r5, #0
+ 160 0096 FFF7FEFF 		bl	__aeabi_fadd
+ 161              	.LVL18:
+ 162 009a 051C     		adds	r5, r0, #0
+ 163              	.LVL19:
+ 115:main.c        ****                 sum += rpm_history[i];
+ 164              		.loc 1 115 0 discriminator 3
+ 165 009c 0134     		adds	r4, r4, #1
+ 166              	.LVL20:
+ 167 009e E4B2     		uxtb	r4, r4
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 6
+
+
+ 168              	.LVL21:
+ 169              	.L8:
+ 115:main.c        ****                 sum += rpm_history[i];
+ 170              		.loc 1 115 0 is_stmt 0 discriminator 1
+ 171 00a0 6023     		movs	r3, #96
+ 172 00a2 094A     		ldr	r2, .L12
+ 173 00a4 D05C     		ldrb	r0, [r2, r3]
+ 174 00a6 8442     		cmp	r4, r0
+ 175 00a8 F0D3     		bcc	.L9
+ 176              	.LBE5:
+ 117:main.c        ****             }
+ 118:main.c        ****             current_rpm = sum / rpm_history_valid_count;
+ 177              		.loc 1 118 0 is_stmt 1
+ 178 00aa FFF7FEFF 		bl	__aeabi_i2f
+ 179              	.LVL22:
+ 180 00ae 011C     		adds	r1, r0, #0
+ 181 00b0 281C     		adds	r0, r5, #0
+ 182 00b2 FFF7FEFF 		bl	__aeabi_fdiv
+ 183              	.LVL23:
+ 184 00b6 044C     		ldr	r4, .L12
+ 185              	.LVL24:
+ 186 00b8 6066     		str	r0, [r4, #100]
+ 119:main.c        ****             current_fg_freq = current_rpm / 12;
+ 187              		.loc 1 119 0
+ 188 00ba 606E     		ldr	r0, [r4, #100]
+ 189 00bc 0549     		ldr	r1, .L12+12
+ 190 00be FFF7FEFF 		bl	__aeabi_fdiv
+ 191              	.LVL25:
+ 192 00c2 A066     		str	r0, [r4, #104]
+ 193              	.LVL26:
+ 194              	.L1:
+ 195              	.LBE3:
+ 196              	.LBE2:
+ 120:main.c        ****         }
+ 121:main.c        ****     }
+ 122:main.c        **** }
+ 197              		.loc 1 122 0
+ 198              		@ sp needed
+ 199 00c4 70BD     		pop	{r4, r5, r6, pc}
+ 200              	.L13:
+ 201 00c6 C046     		.align	2
+ 202              	.L12:
+ 203 00c8 00000000 		.word	.LANCHOR0
+ 204 00cc FC740000 		.word	29948
+ 205 00d0 00247449 		.word	1232348160
+ 206 00d4 00004041 		.word	1094713344
+ 207 00d8 00009643 		.word	1133903872
+ 208 00dc 0000FA44 		.word	1157234688
+ 209              		.cfi_endproc
+ 210              	.LFE39:
+ 211              		.size	TCPWM_Capture_ISR, .-TCPWM_Capture_ISR
+ 212              		.section	.text._write,"ax",%progbits
+ 213              		.align	2
+ 214              		.global	_write
+ 215              		.code	16
+ 216              		.thumb_func
+ 217              		.type	_write, %function
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 7
+
+
+ 218              	_write:
+ 219              	.LFB36:
+  49:main.c        ****     int i;
+ 220              		.loc 1 49 0
+ 221              		.cfi_startproc
+ 222              		@ args = 0, pretend = 0, frame = 0
+ 223              		@ frame_needed = 0, uses_anonymous_args = 0
+ 224              	.LVL27:
+ 225 0000 70B5     		push	{r4, r5, r6, lr}
+ 226              		.cfi_def_cfa_offset 16
+ 227              		.cfi_offset 4, -16
+ 228              		.cfi_offset 5, -12
+ 229              		.cfi_offset 6, -8
+ 230              		.cfi_offset 14, -4
+ 231 0002 1600     		movs	r6, r2
+ 232              	.LVL28:
+  52:main.c        ****     {
+ 233              		.loc 1 52 0
+ 234 0004 0024     		movs	r4, #0
+ 235 0006 05E0     		b	.L15
+ 236              	.LVL29:
+ 237              	.L16:
+  54:main.c        ****     }
+ 238              		.loc 1 54 0 discriminator 3
+ 239 0008 4D1C     		adds	r5, r1, #1
+ 240              	.LVL30:
+ 241 000a 0878     		ldrb	r0, [r1]
+ 242 000c FFF7FEFF 		bl	UART_Debug_SpiUartWriteTxData
+ 243              	.LVL31:
+  52:main.c        ****     {
+ 244              		.loc 1 52 0 discriminator 3
+ 245 0010 0134     		adds	r4, r4, #1
+ 246              	.LVL32:
+  54:main.c        ****     }
+ 247              		.loc 1 54 0 discriminator 3
+ 248 0012 2900     		movs	r1, r5
+ 249              	.LVL33:
+ 250              	.L15:
+  52:main.c        ****     {
+ 251              		.loc 1 52 0 discriminator 1
+ 252 0014 B442     		cmp	r4, r6
+ 253 0016 F7DB     		blt	.L16
+  57:main.c        **** void Five_ms_ISR(){
+ 254              		.loc 1 57 0
+ 255 0018 3000     		movs	r0, r6
+ 256              		@ sp needed
+ 257              	.LVL34:
+ 258              	.LVL35:
+ 259 001a 70BD     		pop	{r4, r5, r6, pc}
+ 260              		.cfi_endproc
+ 261              	.LFE36:
+ 262              		.size	_write, .-_write
+ 263              		.section	.text.Five_ms_ISR,"ax",%progbits
+ 264              		.align	2
+ 265              		.global	Five_ms_ISR
+ 266              		.code	16
+ 267              		.thumb_func
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 8
+
+
+ 268              		.type	Five_ms_ISR, %function
+ 269              	Five_ms_ISR:
+ 270              	.LFB37:
+  58:main.c        ****     if(Speed_Button_Debounce_Timer_Reload)            Speed_Button_Debounce_Timer_Reload--;
+ 271              		.loc 1 58 0
+ 272              		.cfi_startproc
+ 273              		@ args = 0, pretend = 0, frame = 0
+ 274              		@ frame_needed = 0, uses_anonymous_args = 0
+ 275              		@ link register save eliminated.
+  59:main.c        ****     if(Debug_Uart_Send_timer_reload)                  Debug_Uart_Send_timer_reload--;
+ 276              		.loc 1 59 0
+ 277 0000 6C23     		movs	r3, #108
+ 278 0002 0B4A     		ldr	r2, .L21
+ 279 0004 D35A     		ldrh	r3, [r2, r3]
+ 280 0006 002B     		cmp	r3, #0
+ 281 0008 03D0     		beq	.L18
+  59:main.c        ****     if(Debug_Uart_Send_timer_reload)                  Debug_Uart_Send_timer_reload--;
+ 282              		.loc 1 59 0 is_stmt 0 discriminator 1
+ 283 000a 013B     		subs	r3, r3, #1
+ 284 000c 6C22     		movs	r2, #108
+ 285 000e 0849     		ldr	r1, .L21
+ 286 0010 8B52     		strh	r3, [r1, r2]
+ 287              	.L18:
+  60:main.c        ****     if(Speed_Control_Timer_Reload)                    Speed_Control_Timer_Reload--;
+ 288              		.loc 1 60 0 is_stmt 1
+ 289 0012 084B     		ldr	r3, .L21+4
+ 290 0014 1B88     		ldrh	r3, [r3]
+ 291 0016 002B     		cmp	r3, #0
+ 292 0018 02D0     		beq	.L19
+  60:main.c        ****     if(Speed_Control_Timer_Reload)                    Speed_Control_Timer_Reload--;
+ 293              		.loc 1 60 0 is_stmt 0 discriminator 1
+ 294 001a 013B     		subs	r3, r3, #1
+ 295 001c 054A     		ldr	r2, .L21+4
+ 296 001e 1380     		strh	r3, [r2]
+ 297              	.L19:
+  61:main.c        **** }
+ 298              		.loc 1 61 0 is_stmt 1
+ 299 0020 044B     		ldr	r3, .L21+4
+ 300 0022 5B88     		ldrh	r3, [r3, #2]
+ 301 0024 002B     		cmp	r3, #0
+ 302 0026 02D0     		beq	.L17
+  61:main.c        **** }
+ 303              		.loc 1 61 0 is_stmt 0 discriminator 1
+ 304 0028 013B     		subs	r3, r3, #1
+ 305 002a 024A     		ldr	r2, .L21+4
+ 306 002c 5380     		strh	r3, [r2, #2]
+ 307              	.L17:
+  62:main.c        **** 
+ 308              		.loc 1 62 0 is_stmt 1
+ 309              		@ sp needed
+ 310 002e 7047     		bx	lr
+ 311              	.L22:
+ 312              		.align	2
+ 313              	.L21:
+ 314 0030 00000000 		.word	.LANCHOR0
+ 315 0034 00000000 		.word	.LANCHOR1
+ 316              		.cfi_endproc
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 9
+
+
+ 317              	.LFE37:
+ 318              		.size	Five_ms_ISR, .-Five_ms_ISR
+ 319              		.section	.text.SysTickISRCallback,"ax",%progbits
+ 320              		.align	2
+ 321              		.global	SysTickISRCallback
+ 322              		.code	16
+ 323              		.thumb_func
+ 324              		.type	SysTickISRCallback, %function
+ 325              	SysTickISRCallback:
+ 326              	.LFB38:
+  64:main.c        ****     
+ 327              		.loc 1 64 0
+ 328              		.cfi_startproc
+ 329              		@ args = 0, pretend = 0, frame = 0
+ 330              		@ frame_needed = 0, uses_anonymous_args = 0
+ 331 0000 10B5     		push	{r4, lr}
+ 332              		.cfi_def_cfa_offset 8
+ 333              		.cfi_offset 4, -8
+ 334              		.cfi_offset 14, -4
+  67:main.c        ****     if(FiveMsCount == 5)
+ 335              		.loc 1 67 0
+ 336 0002 0749     		ldr	r1, .L25
+ 337 0004 6E22     		movs	r2, #110
+ 338 0006 8B5C     		ldrb	r3, [r1, r2]
+ 339 0008 0133     		adds	r3, r3, #1
+ 340 000a DBB2     		uxtb	r3, r3
+ 341 000c 8B54     		strb	r3, [r1, r2]
+  68:main.c        ****     {
+ 342              		.loc 1 68 0
+ 343 000e 052B     		cmp	r3, #5
+ 344 0010 05D1     		bne	.L23
+  70:main.c        ****         Five_ms_ISR();
+ 345              		.loc 1 70 0
+ 346 0012 0021     		movs	r1, #0
+ 347 0014 6933     		adds	r3, r3, #105
+ 348 0016 024A     		ldr	r2, .L25
+ 349 0018 D154     		strb	r1, [r2, r3]
+  71:main.c        ****     }
+ 350              		.loc 1 71 0
+ 351 001a FFF7FEFF 		bl	Five_ms_ISR
+ 352              	.LVL36:
+ 353              	.L23:
+  73:main.c        **** 
+ 354              		.loc 1 73 0
+ 355              		@ sp needed
+ 356 001e 10BD     		pop	{r4, pc}
+ 357              	.L26:
+ 358              		.align	2
+ 359              	.L25:
+ 360 0020 00000000 		.word	.LANCHOR0
+ 361              		.cfi_endproc
+ 362              	.LFE38:
+ 363              		.size	SysTickISRCallback, .-SysTickISRCallback
+ 364              		.global	__aeabi_fsub
+ 365              		.global	__aeabi_f2d
+ 366              		.global	__aeabi_ddiv
+ 367              		.global	__aeabi_dadd
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 10
+
+
+ 368              		.global	__aeabi_d2f
+ 369              		.section	.text.RPM_to_Duty,"ax",%progbits
+ 370              		.align	2
+ 371              		.global	RPM_to_Duty
+ 372              		.code	16
+ 373              		.thumb_func
+ 374              		.type	RPM_to_Duty, %function
+ 375              	RPM_to_Duty:
+ 376              	.LFB40:
+ 123:main.c        **** 
+ 124:main.c        **** // 根据目标RPM计算PWM Duty (5% ~ 95%)
+ 125:main.c        **** // RPM = 400 + (Duty - 5) * 17.78
+ 126:main.c        **** float RPM_to_Duty(float rpm)
+ 127:main.c        **** {
+ 377              		.loc 1 127 0
+ 378              		.cfi_startproc
+ 379              		@ args = 0, pretend = 0, frame = 0
+ 380              		@ frame_needed = 0, uses_anonymous_args = 0
+ 381              	.LVL37:
+ 382 0000 10B5     		push	{r4, lr}
+ 383              		.cfi_def_cfa_offset 8
+ 384              		.cfi_offset 4, -8
+ 385              		.cfi_offset 14, -4
+ 128:main.c        ****     float duty = (rpm - 400) / 17.78 + 5;
+ 386              		.loc 1 128 0
+ 387 0002 0F49     		ldr	r1, .L32
+ 388 0004 FFF7FEFF 		bl	__aeabi_fsub
+ 389              	.LVL38:
+ 390 0008 FFF7FEFF 		bl	__aeabi_f2d
+ 391              	.LVL39:
+ 392 000c 0D4A     		ldr	r2, .L32+4
+ 393 000e 0E4B     		ldr	r3, .L32+8
+ 394 0010 FFF7FEFF 		bl	__aeabi_ddiv
+ 395              	.LVL40:
+ 396 0014 0022     		movs	r2, #0
+ 397 0016 0D4B     		ldr	r3, .L32+12
+ 398 0018 FFF7FEFF 		bl	__aeabi_dadd
+ 399              	.LVL41:
+ 400 001c FFF7FEFF 		bl	__aeabi_d2f
+ 401              	.LVL42:
+ 402 0020 041C     		adds	r4, r0, #0
+ 403              	.LVL43:
+ 129:main.c        ****     
+ 130:main.c        ****     // 限制在5%~95%范围内
+ 131:main.c        ****     if(duty < 3.0f) duty = 3.0f;
+ 404              		.loc 1 131 0
+ 405 0022 0B49     		ldr	r1, .L32+16
+ 406 0024 FFF7FEFF 		bl	__aeabi_fcmplt
+ 407              	.LVL44:
+ 408 0028 0028     		cmp	r0, #0
+ 409 002a 00D0     		beq	.L28
+ 410 002c 084C     		ldr	r4, .L32+16
+ 411              	.LVL45:
+ 412              	.L28:
+ 132:main.c        ****     if(duty > 95.0f) duty = 95.0f;
+ 413              		.loc 1 132 0
+ 414 002e 0949     		ldr	r1, .L32+20
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 11
+
+
+ 415 0030 201C     		adds	r0, r4, #0
+ 416 0032 FFF7FEFF 		bl	__aeabi_fcmpgt
+ 417              	.LVL46:
+ 418 0036 0028     		cmp	r0, #0
+ 419 0038 00D0     		beq	.L29
+ 420 003a 064C     		ldr	r4, .L32+20
+ 421              	.LVL47:
+ 422              	.L29:
+ 133:main.c        ****     
+ 134:main.c        ****     return duty;
+ 135:main.c        **** }
+ 423              		.loc 1 135 0
+ 424 003c 201C     		adds	r0, r4, #0
+ 425              		@ sp needed
+ 426              	.LVL48:
+ 427 003e 10BD     		pop	{r4, pc}
+ 428              	.L33:
+ 429              		.align	2
+ 430              	.L32:
+ 431 0040 0000C843 		.word	1137180672
+ 432 0044 48E17A14 		.word	343597384
+ 433 0048 AEC73140 		.word	1077004206
+ 434 004c 00001440 		.word	1075052544
+ 435 0050 00004040 		.word	1077936128
+ 436 0054 0000BE42 		.word	1119748096
+ 437              		.cfi_endproc
+ 438              	.LFE40:
+ 439              		.size	RPM_to_Duty, .-RPM_to_Duty
+ 440              		.global	__aeabi_f2uiz
+ 441              		.global	__aeabi_uidiv
+ 442              		.section	.text.BangBang_Speed_Control,"ax",%progbits
+ 443              		.align	2
+ 444              		.global	BangBang_Speed_Control
+ 445              		.code	16
+ 446              		.thumb_func
+ 447              		.type	BangBang_Speed_Control, %function
+ 448              	BangBang_Speed_Control:
+ 449              	.LFB41:
+ 136:main.c        **** 
+ 137:main.c        **** // Bang-Bang闭环速度控制
+ 138:main.c        **** void BangBang_Speed_Control(void)
+ 139:main.c        **** {
+ 450              		.loc 1 139 0
+ 451              		.cfi_startproc
+ 452              		@ args = 0, pretend = 0, frame = 0
+ 453              		@ frame_needed = 0, uses_anonymous_args = 0
+ 454 0000 F8B5     		push	{r3, r4, r5, r6, r7, lr}
+ 455              		.cfi_def_cfa_offset 24
+ 456              		.cfi_offset 3, -24
+ 457              		.cfi_offset 4, -20
+ 458              		.cfi_offset 5, -16
+ 459              		.cfi_offset 6, -12
+ 460              		.cfi_offset 7, -8
+ 461              		.cfi_offset 14, -4
+ 140:main.c        ****     float error = target_rpm - current_rpm;
+ 462              		.loc 1 140 0
+ 463 0002 4A4B     		ldr	r3, .L48
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 12
+
+
+ 464 0004 1C6F     		ldr	r4, [r3, #112]
+ 465 0006 596E     		ldr	r1, [r3, #100]
+ 466 0008 201C     		adds	r0, r4, #0
+ 467 000a FFF7FEFF 		bl	__aeabi_fsub
+ 468              	.LVL49:
+ 469 000e 051C     		adds	r5, r0, #0
+ 470              	.LVL50:
+ 141:main.c        ****     
+ 142:main.c        ****     // 如果目标转速为0或FG信号无效，直接返回
+ 143:main.c        ****     if(target_rpm < 100 || current_rpm < 100 || current_rpm > 2000) {
+ 471              		.loc 1 143 0
+ 472 0010 4749     		ldr	r1, .L48+4
+ 473 0012 201C     		adds	r0, r4, #0
+ 474              	.LVL51:
+ 475 0014 FFF7FEFF 		bl	__aeabi_fcmplt
+ 476              	.LVL52:
+ 477 0018 0028     		cmp	r0, #0
+ 478 001a 00D0     		beq	.LCB412
+ 479 001c 84E0     		b	.L34	@long jump
+ 480              	.LCB412:
+ 481              		.loc 1 143 0 is_stmt 0 discriminator 1
+ 482 001e 434B     		ldr	r3, .L48
+ 483 0020 586E     		ldr	r0, [r3, #100]
+ 484 0022 4349     		ldr	r1, .L48+4
+ 485 0024 FFF7FEFF 		bl	__aeabi_fcmplt
+ 486              	.LVL53:
+ 487 0028 0028     		cmp	r0, #0
+ 488 002a 7DD1     		bne	.L34
+ 489              		.loc 1 143 0 discriminator 2
+ 490 002c 3F4B     		ldr	r3, .L48
+ 491 002e 586E     		ldr	r0, [r3, #100]
+ 492 0030 4049     		ldr	r1, .L48+8
+ 493 0032 FFF7FEFF 		bl	__aeabi_fcmpgt
+ 494              	.LVL54:
+ 495 0036 0028     		cmp	r0, #0
+ 496 0038 76D1     		bne	.L34
+ 144:main.c        ****         return;
+ 145:main.c        ****     }
+ 146:main.c        ****     
+ 147:main.c        ****     uint16_t period = PWM_Motor_ReadPeriod();
+ 497              		.loc 1 147 0 is_stmt 1
+ 498 003a FFF7FEFF 		bl	PWM_Motor_ReadPeriod
+ 499              	.LVL55:
+ 500 003e 0400     		movs	r4, r0
+ 501 0040 86B2     		uxth	r6, r0
+ 502              	.LVL56:
+ 148:main.c        ****     uint16_t current_compare = PWM_Motor_ReadCompare();
+ 503              		.loc 1 148 0
+ 504 0042 FFF7FEFF 		bl	PWM_Motor_ReadCompare
+ 505              	.LVL57:
+ 506 0046 80B2     		uxth	r0, r0
+ 507              	.LVL58:
+ 149:main.c        ****     float current_duty = (float)current_compare * 100.0f / period;
+ 508              		.loc 1 149 0
+ 509 0048 FFF7FEFF 		bl	__aeabi_ui2f
+ 510              	.LVL59:
+ 511 004c 3849     		ldr	r1, .L48+4
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 13
+
+
+ 512 004e FFF7FEFF 		bl	__aeabi_fmul
+ 513              	.LVL60:
+ 514 0052 071C     		adds	r7, r0, #0
+ 515 0054 2004     		lsls	r0, r4, #16
+ 516 0056 000C     		lsrs	r0, r0, #16
+ 517 0058 FFF7FEFF 		bl	__aeabi_i2f
+ 518              	.LVL61:
+ 519 005c 011C     		adds	r1, r0, #0
+ 520 005e 381C     		adds	r0, r7, #0
+ 521 0060 FFF7FEFF 		bl	__aeabi_fdiv
+ 522              	.LVL62:
+ 523 0064 041C     		adds	r4, r0, #0
+ 524              	.LVL63:
+ 150:main.c        ****     
+ 151:main.c        ****     float duty_change = 0;
+ 152:main.c        ****     
+ 153:main.c        ****     // Bang-Bang控制策略：根据误差大小分段调整
+ 154:main.c        ****     if(error > 50) {
+ 525              		.loc 1 154 0
+ 526 0066 3449     		ldr	r1, .L48+12
+ 527 0068 281C     		adds	r0, r5, #0
+ 528              	.LVL64:
+ 529 006a FFF7FEFF 		bl	__aeabi_fcmpgt
+ 530              	.LVL65:
+ 531 006e 0028     		cmp	r0, #0
+ 532 0070 1FD1     		bne	.L40
+ 155:main.c        ****         // 误差很大，大幅增加
+ 156:main.c        ****         duty_change = 2.0f;
+ 157:main.c        ****     }
+ 158:main.c        ****     else if(error > 20) {
+ 533              		.loc 1 158 0
+ 534 0072 3249     		ldr	r1, .L48+16
+ 535 0074 281C     		adds	r0, r5, #0
+ 536 0076 FFF7FEFF 		bl	__aeabi_fcmpgt
+ 537              	.LVL66:
+ 538 007a 0028     		cmp	r0, #0
+ 539 007c 1CD1     		bne	.L41
+ 159:main.c        ****         // 误差中等，中幅增加
+ 160:main.c        ****         duty_change = 0.5f;
+ 161:main.c        ****     }
+ 162:main.c        ****     else if(error > 5) {
+ 540              		.loc 1 162 0
+ 541 007e 3049     		ldr	r1, .L48+20
+ 542 0080 281C     		adds	r0, r5, #0
+ 543 0082 FFF7FEFF 		bl	__aeabi_fcmpgt
+ 544              	.LVL67:
+ 545 0086 0028     		cmp	r0, #0
+ 546 0088 19D1     		bne	.L42
+ 163:main.c        ****         // 误差小，小幅增加
+ 164:main.c        ****         duty_change = 0.2f;
+ 165:main.c        ****     }
+ 166:main.c        ****     else if(error < -50) {
+ 547              		.loc 1 166 0
+ 548 008a 2E49     		ldr	r1, .L48+24
+ 549 008c 281C     		adds	r0, r5, #0
+ 550 008e FFF7FEFF 		bl	__aeabi_fcmplt
+ 551              	.LVL68:
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 14
+
+
+ 552 0092 0028     		cmp	r0, #0
+ 553 0094 15D1     		bne	.L43
+ 167:main.c        ****         // 误差很大，大幅减少
+ 168:main.c        ****         duty_change = -2.0f;
+ 169:main.c        ****     }
+ 170:main.c        ****     else if(error < -20) {
+ 554              		.loc 1 170 0
+ 555 0096 2C49     		ldr	r1, .L48+28
+ 556 0098 281C     		adds	r0, r5, #0
+ 557 009a FFF7FEFF 		bl	__aeabi_fcmplt
+ 558              	.LVL69:
+ 559 009e 0028     		cmp	r0, #0
+ 560 00a0 12D1     		bne	.L44
+ 171:main.c        ****         // 误差中等，中幅减少
+ 172:main.c        ****         duty_change = -0.5f;
+ 173:main.c        ****     }
+ 174:main.c        ****     else if(error < -5) {
+ 561              		.loc 1 174 0
+ 562 00a2 2A49     		ldr	r1, .L48+32
+ 563 00a4 281C     		adds	r0, r5, #0
+ 564 00a6 FFF7FEFF 		bl	__aeabi_fcmplt
+ 565              	.LVL70:
+ 566 00aa 0028     		cmp	r0, #0
+ 567 00ac 0FD1     		bne	.L45
+ 151:main.c        ****     
+ 568              		.loc 1 151 0
+ 569 00ae 0020     		movs	r0, #0
+ 570 00b0 0EE0     		b	.L36
+ 571              	.L40:
+ 156:main.c        ****     }
+ 572              		.loc 1 156 0
+ 573 00b2 8020     		movs	r0, #128
+ 574 00b4 C005     		lsls	r0, r0, #23
+ 575 00b6 0BE0     		b	.L36
+ 576              	.L41:
+ 160:main.c        ****     }
+ 577              		.loc 1 160 0
+ 578 00b8 FC20     		movs	r0, #252
+ 579 00ba 8005     		lsls	r0, r0, #22
+ 580 00bc 08E0     		b	.L36
+ 581              	.L42:
+ 164:main.c        ****     }
+ 582              		.loc 1 164 0
+ 583 00be 2448     		ldr	r0, .L48+36
+ 584 00c0 06E0     		b	.L36
+ 585              	.L43:
+ 168:main.c        ****     }
+ 586              		.loc 1 168 0
+ 587 00c2 C020     		movs	r0, #192
+ 588 00c4 0006     		lsls	r0, r0, #24
+ 589 00c6 03E0     		b	.L36
+ 590              	.L44:
+ 172:main.c        ****     }
+ 591              		.loc 1 172 0
+ 592 00c8 BF20     		movs	r0, #191
+ 593 00ca 0006     		lsls	r0, r0, #24
+ 594 00cc 00E0     		b	.L36
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 15
+
+
+ 595              	.L45:
+ 175:main.c        ****         // 误差小，小幅减少
+ 176:main.c        ****         duty_change = -0.2f;
+ 596              		.loc 1 176 0
+ 597 00ce 2148     		ldr	r0, .L48+40
+ 598              	.L36:
+ 599              	.LVL71:
+ 177:main.c        ****     }
+ 178:main.c        ****     // else: 误差在 -5 ~ +5 之间，不调整（死区）
+ 179:main.c        ****     
+ 180:main.c        ****     // 应用调整
+ 181:main.c        ****     float new_duty = current_duty + duty_change;
+ 600              		.loc 1 181 0
+ 601 00d0 211C     		adds	r1, r4, #0
+ 602 00d2 FFF7FEFF 		bl	__aeabi_fadd
+ 603              	.LVL72:
+ 604 00d6 041C     		adds	r4, r0, #0
+ 605              	.LVL73:
+ 182:main.c        ****     
+ 183:main.c        ****     // 限制duty范围 10% ~ 95%
+ 184:main.c        ****     if(new_duty < 10.0f) new_duty = 10.0f;
+ 606              		.loc 1 184 0
+ 607 00d8 1F49     		ldr	r1, .L48+44
+ 608 00da FFF7FEFF 		bl	__aeabi_fcmplt
+ 609              	.LVL74:
+ 610 00de 0028     		cmp	r0, #0
+ 611 00e0 00D0     		beq	.L37
+ 612 00e2 1D4C     		ldr	r4, .L48+44
+ 613              	.LVL75:
+ 614              	.L37:
+ 185:main.c        ****     if(new_duty > 95.0f) new_duty = 95.0f;
+ 615              		.loc 1 185 0
+ 616 00e4 1D49     		ldr	r1, .L48+48
+ 617 00e6 201C     		adds	r0, r4, #0
+ 618 00e8 FFF7FEFF 		bl	__aeabi_fcmpgt
+ 619              	.LVL76:
+ 620 00ec 0028     		cmp	r0, #0
+ 621 00ee 00D0     		beq	.L38
+ 622 00f0 1A4C     		ldr	r4, .L48+48
+ 623              	.LVL77:
+ 624              	.L38:
+ 186:main.c        ****     
+ 187:main.c        ****     // 更新PWM
+ 188:main.c        ****     uint16_t new_compare = (uint16_t)((float)period * new_duty / 100.0f + 0.5f);
+ 625              		.loc 1 188 0
+ 626 00f2 3000     		movs	r0, r6
+ 627 00f4 FFF7FEFF 		bl	__aeabi_ui2f
+ 628              	.LVL78:
+ 629 00f8 011C     		adds	r1, r0, #0
+ 630 00fa 201C     		adds	r0, r4, #0
+ 631 00fc FFF7FEFF 		bl	__aeabi_fmul
+ 632              	.LVL79:
+ 633 0100 0B49     		ldr	r1, .L48+4
+ 634 0102 FFF7FEFF 		bl	__aeabi_fdiv
+ 635              	.LVL80:
+ 636 0106 FC21     		movs	r1, #252
+ 637 0108 8905     		lsls	r1, r1, #22
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 16
+
+
+ 638 010a FFF7FEFF 		bl	__aeabi_fadd
+ 639              	.LVL81:
+ 640 010e FFF7FEFF 		bl	__aeabi_f2uiz
+ 641              	.LVL82:
+ 642 0112 84B2     		uxth	r4, r0
+ 643              	.LVL83:
+ 189:main.c        ****     uint16_t min_compare = period / 10;  // 10%
+ 644              		.loc 1 189 0
+ 645 0114 0A21     		movs	r1, #10
+ 646 0116 3000     		movs	r0, r6
+ 647 0118 FFF7FEFF 		bl	__aeabi_uidiv
+ 648              	.LVL84:
+ 649 011c 80B2     		uxth	r0, r0
+ 650              	.LVL85:
+ 190:main.c        ****     if(new_compare < min_compare) new_compare = min_compare;
+ 651              		.loc 1 190 0
+ 652 011e 8442     		cmp	r4, r0
+ 653 0120 00D3     		bcc	.L39
+ 188:main.c        ****     uint16_t min_compare = period / 10;  // 10%
+ 654              		.loc 1 188 0
+ 655 0122 2000     		movs	r0, r4
+ 656              	.LVL86:
+ 657              	.L39:
+ 191:main.c        ****     
+ 192:main.c        ****     PWM_Motor_WriteCompare(new_compare);
+ 658              		.loc 1 192 0
+ 659 0124 FFF7FEFF 		bl	PWM_Motor_WriteCompare
+ 660              	.LVL87:
+ 661              	.L34:
+ 193:main.c        **** }
+ 662              		.loc 1 193 0
+ 663              		@ sp needed
+ 664              	.LVL88:
+ 665 0128 F8BD     		pop	{r3, r4, r5, r6, r7, pc}
+ 666              	.L49:
+ 667 012a C046     		.align	2
+ 668              	.L48:
+ 669 012c 00000000 		.word	.LANCHOR0
+ 670 0130 0000C842 		.word	1120403456
+ 671 0134 0000FA44 		.word	1157234688
+ 672 0138 00004842 		.word	1112014848
+ 673 013c 0000A041 		.word	1101004800
+ 674 0140 0000A040 		.word	1084227584
+ 675 0144 000048C2 		.word	-1035468800
+ 676 0148 0000A0C1 		.word	-1046478848
+ 677 014c 0000A0C0 		.word	-1063256064
+ 678 0150 CDCC4C3E 		.word	1045220557
+ 679 0154 CDCC4CBE 		.word	-1102263091
+ 680 0158 00002041 		.word	1092616192
+ 681 015c 0000BE42 		.word	1119748096
+ 682              		.cfi_endproc
+ 683              	.LFE41:
+ 684              		.size	BangBang_Speed_Control, .-BangBang_Speed_Control
+ 685              		.global	__aeabi_f2iz
+ 686              		.section	.text.Set_Motor_RPM,"ax",%progbits
+ 687              		.align	2
+ 688              		.global	Set_Motor_RPM
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 17
+
+
+ 689              		.code	16
+ 690              		.thumb_func
+ 691              		.type	Set_Motor_RPM, %function
+ 692              	Set_Motor_RPM:
+ 693              	.LFB42:
+ 194:main.c        **** 
+ 195:main.c        **** // 设置电机转速（RPM）- 初始设置
+ 196:main.c        **** void Set_Motor_RPM(float rpm)
+ 197:main.c        **** {
+ 694              		.loc 1 197 0
+ 695              		.cfi_startproc
+ 696              		@ args = 0, pretend = 0, frame = 0
+ 697              		@ frame_needed = 0, uses_anonymous_args = 0
+ 698              	.LVL89:
+ 699 0000 F0B5     		push	{r4, r5, r6, r7, lr}
+ 700              		.cfi_def_cfa_offset 20
+ 701              		.cfi_offset 4, -20
+ 702              		.cfi_offset 5, -16
+ 703              		.cfi_offset 6, -12
+ 704              		.cfi_offset 7, -8
+ 705              		.cfi_offset 14, -4
+ 706 0002 83B0     		sub	sp, sp, #12
+ 707              		.cfi_def_cfa_offset 32
+ 708 0004 041C     		adds	r4, r0, #0
+ 198:main.c        ****     target_rpm = rpm;
+ 709              		.loc 1 198 0
+ 710 0006 234B     		ldr	r3, .L54
+ 711 0008 1867     		str	r0, [r3, #112]
+ 712              	.LVL90:
+ 713              	.LBB6:
+ 199:main.c        ****     
+ 200:main.c        ****     // 清空滤波器历史数据，避免旧数据干扰
+ 201:main.c        ****     for(uint8_t i = 0; i < FG_FILTER_SIZE; i++) {
+ 714              		.loc 1 201 0
+ 715 000a 0023     		movs	r3, #0
+ 716 000c 06E0     		b	.L51
+ 717              	.LVL91:
+ 718              	.L52:
+ 202:main.c        ****         rpm_history[i] = 0;
+ 719              		.loc 1 202 0 discriminator 3
+ 720 000e 9A00     		lsls	r2, r3, #2
+ 721 0010 2049     		ldr	r1, .L54
+ 722 0012 8A18     		adds	r2, r1, r2
+ 723 0014 0021     		movs	r1, #0
+ 724 0016 1161     		str	r1, [r2, #16]
+ 201:main.c        ****         rpm_history[i] = 0;
+ 725              		.loc 1 201 0 discriminator 3
+ 726 0018 0133     		adds	r3, r3, #1
+ 727              	.LVL92:
+ 728 001a DBB2     		uxtb	r3, r3
+ 729              	.LVL93:
+ 730              	.L51:
+ 201:main.c        ****         rpm_history[i] = 0;
+ 731              		.loc 1 201 0 is_stmt 0 discriminator 1
+ 732 001c 132B     		cmp	r3, #19
+ 733 001e F6D9     		bls	.L52
+ 734              	.LBE6:
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 18
+
+
+ 203:main.c        ****     }
+ 204:main.c        ****     rpm_history_index = 0;
+ 735              		.loc 1 204 0 is_stmt 1
+ 736 0020 1C4B     		ldr	r3, .L54
+ 737              	.LVL94:
+ 738 0022 0022     		movs	r2, #0
+ 739 0024 1A73     		strb	r2, [r3, #12]
+ 205:main.c        ****     rpm_history_valid_count = 0;
+ 740              		.loc 1 205 0
+ 741 0026 6021     		movs	r1, #96
+ 742 0028 5A54     		strb	r2, [r3, r1]
+ 206:main.c        ****     
+ 207:main.c        ****     // 设置初始预估duty
+ 208:main.c        ****     float duty = RPM_to_Duty(rpm);
+ 743              		.loc 1 208 0
+ 744 002a 201C     		adds	r0, r4, #0
+ 745              	.LVL95:
+ 746 002c FFF7FEFF 		bl	RPM_to_Duty
+ 747              	.LVL96:
+ 748 0030 061C     		adds	r6, r0, #0
+ 749              	.LVL97:
+ 209:main.c        ****     uint16_t period = PWM_Motor_ReadPeriod();
+ 750              		.loc 1 209 0
+ 751 0032 FFF7FEFF 		bl	PWM_Motor_ReadPeriod
+ 752              	.LVL98:
+ 753 0036 85B2     		uxth	r5, r0
+ 754              	.LVL99:
+ 210:main.c        ****     uint16_t compare = (uint16_t)((float)period * duty / 100.0f + 0.5f);
+ 755              		.loc 1 210 0
+ 756 0038 2800     		movs	r0, r5
+ 757 003a FFF7FEFF 		bl	__aeabi_ui2f
+ 758              	.LVL100:
+ 759 003e 011C     		adds	r1, r0, #0
+ 760 0040 301C     		adds	r0, r6, #0
+ 761 0042 FFF7FEFF 		bl	__aeabi_fmul
+ 762              	.LVL101:
+ 763 0046 1449     		ldr	r1, .L54+4
+ 764 0048 FFF7FEFF 		bl	__aeabi_fdiv
+ 765              	.LVL102:
+ 766 004c FC21     		movs	r1, #252
+ 767 004e 8905     		lsls	r1, r1, #22
+ 768 0050 FFF7FEFF 		bl	__aeabi_fadd
+ 769              	.LVL103:
+ 770 0054 FFF7FEFF 		bl	__aeabi_f2uiz
+ 771              	.LVL104:
+ 772 0058 87B2     		uxth	r7, r0
+ 773              	.LVL105:
+ 211:main.c        ****     
+ 212:main.c        ****     // 限制最小值
+ 213:main.c        ****     uint16_t min_compare = period / 10;  // 10%
+ 774              		.loc 1 213 0
+ 775 005a 0A21     		movs	r1, #10
+ 776 005c 2800     		movs	r0, r5
+ 777 005e FFF7FEFF 		bl	__aeabi_uidiv
+ 778              	.LVL106:
+ 779 0062 85B2     		uxth	r5, r0
+ 780              	.LVL107:
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 19
+
+
+ 214:main.c        ****     if(compare < min_compare) compare = min_compare;
+ 781              		.loc 1 214 0
+ 782 0064 AF42     		cmp	r7, r5
+ 783 0066 00D3     		bcc	.L53
+ 210:main.c        ****     uint16_t compare = (uint16_t)((float)period * duty / 100.0f + 0.5f);
+ 784              		.loc 1 210 0
+ 785 0068 3D00     		movs	r5, r7
+ 786              	.LVL108:
+ 787              	.L53:
+ 215:main.c        ****     
+ 216:main.c        ****     PWM_Motor_WriteCompare(compare);
+ 788              		.loc 1 216 0
+ 789 006a 2800     		movs	r0, r5
+ 790              	.LVL109:
+ 791 006c FFF7FEFF 		bl	PWM_Motor_WriteCompare
+ 792              	.LVL110:
+ 217:main.c        ****     
+ 218:main.c        ****     printf("Target RPM=%d, Initial Duty=%.1f%%, Compare=%d (filter cleared)\r\n", 
+ 793              		.loc 1 218 0
+ 794 0070 301C     		adds	r0, r6, #0
+ 795 0072 FFF7FEFF 		bl	__aeabi_f2d
+ 796              	.LVL111:
+ 797 0076 0600     		movs	r6, r0
+ 798              	.LVL112:
+ 799 0078 0F00     		movs	r7, r1
+ 800 007a 201C     		adds	r0, r4, #0
+ 801 007c FFF7FEFF 		bl	__aeabi_f2iz
+ 802              	.LVL113:
+ 803 0080 0100     		movs	r1, r0
+ 804 0082 0095     		str	r5, [sp]
+ 805 0084 3200     		movs	r2, r6
+ 806 0086 3B00     		movs	r3, r7
+ 807 0088 0448     		ldr	r0, .L54+8
+ 808 008a FFF7FEFF 		bl	printf
+ 809              	.LVL114:
+ 219:main.c        ****            (int)rpm, duty, compare);
+ 220:main.c        **** }
+ 810              		.loc 1 220 0
+ 811 008e 03B0     		add	sp, sp, #12
+ 812              		@ sp needed
+ 813              	.LVL115:
+ 814              	.LVL116:
+ 815 0090 F0BD     		pop	{r4, r5, r6, r7, pc}
+ 816              	.L55:
+ 817 0092 C046     		.align	2
+ 818              	.L54:
+ 819 0094 00000000 		.word	.LANCHOR0
+ 820 0098 0000C842 		.word	1120403456
+ 821 009c 00000000 		.word	.LC6
+ 822              		.cfi_endproc
+ 823              	.LFE42:
+ 824              		.size	Set_Motor_RPM, .-Set_Motor_RPM
+ 825              		.section	.text.Read_Button_status,"ax",%progbits
+ 826              		.align	2
+ 827              		.global	Read_Button_status
+ 828              		.code	16
+ 829              		.thumb_func
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 20
+
+
+ 830              		.type	Read_Button_status, %function
+ 831              	Read_Button_status:
+ 832              	.LFB43:
+ 221:main.c        **** 
+ 222:main.c        **** void Read_Button_status()
+ 223:main.c        **** {
+ 833              		.loc 1 223 0
+ 834              		.cfi_startproc
+ 835              		@ args = 0, pretend = 0, frame = 0
+ 836              		@ frame_needed = 0, uses_anonymous_args = 0
+ 837 0000 70B5     		push	{r4, r5, r6, lr}
+ 838              		.cfi_def_cfa_offset 16
+ 839              		.cfi_offset 4, -16
+ 840              		.cfi_offset 5, -12
+ 841              		.cfi_offset 6, -8
+ 842              		.cfi_offset 14, -4
+ 224:main.c        ****     if(!Speed_button_Read())  // 按键按下（读到0）
+ 843              		.loc 1 224 0
+ 844 0002 FFF7FEFF 		bl	Speed_button_Read
+ 845              	.LVL117:
+ 846 0006 0028     		cmp	r0, #0
+ 847 0008 08D1     		bne	.L57
+ 225:main.c        ****     {
+ 226:main.c        ****         if(!Speed_Button_Debounce_Timer_Reload)
+ 848              		.loc 1 226 0
+ 849 000a 6C23     		movs	r3, #108
+ 850 000c 4B4A     		ldr	r2, .L69
+ 851 000e D35A     		ldrh	r3, [r2, r3]
+ 852 0010 002B     		cmp	r3, #0
+ 853 0012 16D1     		bne	.L58
+ 227:main.c        ****         {
+ 228:main.c        ****             speed_button_flag = 1;
+ 854              		.loc 1 228 0
+ 855 0014 0121     		movs	r1, #1
+ 856 0016 7433     		adds	r3, r3, #116
+ 857 0018 D154     		strb	r1, [r2, r3]
+ 858 001a 12E0     		b	.L58
+ 859              	.L57:
+ 229:main.c        ****         }
+ 230:main.c        ****     }
+ 231:main.c        ****     else  // 按键释放（读到1）
+ 232:main.c        ****     {
+ 233:main.c        ****         // 关键修改：只有在flag=1时才处理释放事件
+ 234:main.c        ****         if(speed_button_flag == 1)
+ 860              		.loc 1 234 0
+ 861 001c 7423     		movs	r3, #116
+ 862 001e 474A     		ldr	r2, .L69
+ 863 0020 D15C     		ldrb	r1, [r2, r3]
+ 864 0022 0129     		cmp	r1, #1
+ 865 0024 0DD1     		bne	.L58
+ 235:main.c        ****         {
+ 236:main.c        ****             printf("Button up, flag=%d, toggle=%d\r\n", speed_button_flag, speed_button_toggle);
+ 866              		.loc 1 236 0
+ 867 0026 1400     		movs	r4, r2
+ 868 0028 7525     		movs	r5, #117
+ 869 002a 525D     		ldrb	r2, [r2, r5]
+ 870 002c 4448     		ldr	r0, .L69+4
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 21
+
+
+ 871 002e FFF7FEFF 		bl	printf
+ 872              	.LVL118:
+ 237:main.c        ****             speed_button_flag = 0;
+ 873              		.loc 1 237 0
+ 874 0032 0022     		movs	r2, #0
+ 875 0034 7423     		movs	r3, #116
+ 876 0036 E254     		strb	r2, [r4, r3]
+ 238:main.c        ****             speed_button_toggle = 1;
+ 877              		.loc 1 238 0
+ 878 0038 733B     		subs	r3, r3, #115
+ 879 003a 6355     		strb	r3, [r4, r5]
+ 239:main.c        ****             Speed_Button_Debounce_Timer_Reload = 10;
+ 880              		.loc 1 239 0
+ 881 003c 0A32     		adds	r2, r2, #10
+ 882 003e 6B33     		adds	r3, r3, #107
+ 883 0040 E252     		strh	r2, [r4, r3]
+ 884              	.L58:
+ 240:main.c        ****         }
+ 241:main.c        ****     }
+ 242:main.c        ****     
+ 243:main.c        ****     // 处理按键事件：必须同时满足flag和toggle
+ 244:main.c        ****     if(speed_button_flag && speed_button_toggle)
+ 885              		.loc 1 244 0
+ 886 0042 7423     		movs	r3, #116
+ 887 0044 3D4A     		ldr	r2, .L69
+ 888 0046 D35C     		ldrb	r3, [r2, r3]
+ 889 0048 002B     		cmp	r3, #0
+ 890 004a 75D0     		beq	.L56
+ 891              		.loc 1 244 0 is_stmt 0 discriminator 1
+ 892 004c 7523     		movs	r3, #117
+ 893 004e D35C     		ldrb	r3, [r2, r3]
+ 894 0050 002B     		cmp	r3, #0
+ 895 0052 71D0     		beq	.L56
+ 245:main.c        ****     {
+ 246:main.c        ****         printf("button pressed...\r\n");
+ 896              		.loc 1 246 0 is_stmt 1
+ 897 0054 3B48     		ldr	r0, .L69+8
+ 898 0056 FFF7FEFF 		bl	puts
+ 899              	.LVL119:
+ 247:main.c        ****         if(speed_button_state < 4)  
+ 900              		.loc 1 247 0
+ 901 005a 7623     		movs	r3, #118
+ 902 005c 374A     		ldr	r2, .L69
+ 903 005e D35C     		ldrb	r3, [r2, r3]
+ 904 0060 032B     		cmp	r3, #3
+ 905 0062 04D8     		bhi	.L60
+ 248:main.c        ****             speed_button_state++;
+ 906              		.loc 1 248 0
+ 907 0064 0133     		adds	r3, r3, #1
+ 908 0066 7622     		movs	r2, #118
+ 909 0068 3449     		ldr	r1, .L69
+ 910 006a 8B54     		strb	r3, [r1, r2]
+ 911 006c 03E0     		b	.L61
+ 912              	.L60:
+ 249:main.c        ****         else                        
+ 250:main.c        ****             speed_button_state = 0;
+ 913              		.loc 1 250 0
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 22
+
+
+ 914 006e 0021     		movs	r1, #0
+ 915 0070 7623     		movs	r3, #118
+ 916 0072 324A     		ldr	r2, .L69
+ 917 0074 D154     		strb	r1, [r2, r3]
+ 918              	.L61:
+ 251:main.c        ****         
+ 252:main.c        ****         printf("speed_button_state = %d\r\n", speed_button_state);
+ 919              		.loc 1 252 0
+ 920 0076 314C     		ldr	r4, .L69
+ 921 0078 7623     		movs	r3, #118
+ 922 007a E15C     		ldrb	r1, [r4, r3]
+ 923 007c 3248     		ldr	r0, .L69+12
+ 924 007e FFF7FEFF 		bl	printf
+ 925              	.LVL120:
+ 253:main.c        ****         
+ 254:main.c        ****         switch(speed_button_state)
+ 926              		.loc 1 254 0
+ 927 0082 7623     		movs	r3, #118
+ 928 0084 E25C     		ldrb	r2, [r4, r3]
+ 929 0086 042A     		cmp	r2, #4
+ 930 0088 52D8     		bhi	.L62
+ 931 008a 9300     		lsls	r3, r2, #2
+ 932 008c 2F4A     		ldr	r2, .L69+16
+ 933 008e D358     		ldr	r3, [r2, r3]
+ 934 0090 9F46     		mov	pc, r3
+ 935              		.section	.rodata
+ 936              		.align	2
+ 937              	.L64:
+ 938 0000 92000000 		.word	.L63
+ 939 0004 B2000000 		.word	.L65
+ 940 0008 D2000000 		.word	.L66
+ 941 000c F2000000 		.word	.L67
+ 942 0010 12010000 		.word	.L68
+ 943              		.section	.text.Read_Button_status
+ 944              	.L63:
+ 255:main.c        ****         {
+ 256:main.c        ****             case 0:
+ 257:main.c        ****                 LED_R_Write(1);LED_G_Write(1);LED_B_Write(1);
+ 945              		.loc 1 257 0
+ 946 0092 0120     		movs	r0, #1
+ 947 0094 FFF7FEFF 		bl	LED_R_Write
+ 948              	.LVL121:
+ 949 0098 0120     		movs	r0, #1
+ 950 009a FFF7FEFF 		bl	LED_G_Write
+ 951              	.LVL122:
+ 952 009e 0120     		movs	r0, #1
+ 953 00a0 FFF7FEFF 		bl	LED_B_Write
+ 954              	.LVL123:
+ 258:main.c        ****                 Set_Motor_RPM(592);  // 592 rpm
+ 955              		.loc 1 258 0
+ 956 00a4 2A48     		ldr	r0, .L69+20
+ 957 00a6 FFF7FEFF 		bl	Set_Motor_RPM
+ 958              	.LVL124:
+ 259:main.c        ****                 printf("speed -> 0\r\n");
+ 959              		.loc 1 259 0
+ 960 00aa 2A48     		ldr	r0, .L69+24
+ 961 00ac FFF7FEFF 		bl	puts
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 23
+
+
+ 962              	.LVL125:
+ 260:main.c        ****             break;
+ 963              		.loc 1 260 0
+ 964 00b0 3EE0     		b	.L62
+ 965              	.L65:
+ 261:main.c        ****                 
+ 262:main.c        ****             case 1:
+ 263:main.c        ****                 LED_R_Write(0);LED_G_Write(1);LED_B_Write(1);
+ 966              		.loc 1 263 0
+ 967 00b2 0020     		movs	r0, #0
+ 968 00b4 FFF7FEFF 		bl	LED_R_Write
+ 969              	.LVL126:
+ 970 00b8 0120     		movs	r0, #1
+ 971 00ba FFF7FEFF 		bl	LED_G_Write
+ 972              	.LVL127:
+ 973 00be 0120     		movs	r0, #1
+ 974 00c0 FFF7FEFF 		bl	LED_B_Write
+ 975              	.LVL128:
+ 264:main.c        ****                 Set_Motor_RPM(710);  // 710 rpm
+ 976              		.loc 1 264 0
+ 977 00c4 2448     		ldr	r0, .L69+28
+ 978 00c6 FFF7FEFF 		bl	Set_Motor_RPM
+ 979              	.LVL129:
+ 265:main.c        ****                 printf("speed -> 1\r\n");
+ 980              		.loc 1 265 0
+ 981 00ca 2448     		ldr	r0, .L69+32
+ 982 00cc FFF7FEFF 		bl	puts
+ 983              	.LVL130:
+ 266:main.c        ****             break;
+ 984              		.loc 1 266 0
+ 985 00d0 2EE0     		b	.L62
+ 986              	.L66:
+ 267:main.c        ****                 
+ 268:main.c        ****             case 2:
+ 269:main.c        ****                 LED_R_Write(1);LED_G_Write(0);LED_B_Write(1);
+ 987              		.loc 1 269 0
+ 988 00d2 0120     		movs	r0, #1
+ 989 00d4 FFF7FEFF 		bl	LED_R_Write
+ 990              	.LVL131:
+ 991 00d8 0020     		movs	r0, #0
+ 992 00da FFF7FEFF 		bl	LED_G_Write
+ 993              	.LVL132:
+ 994 00de 0120     		movs	r0, #1
+ 995 00e0 FFF7FEFF 		bl	LED_B_Write
+ 996              	.LVL133:
+ 270:main.c        ****                 Set_Motor_RPM(816);  // 816 rpm
+ 997              		.loc 1 270 0
+ 998 00e4 1E48     		ldr	r0, .L69+36
+ 999 00e6 FFF7FEFF 		bl	Set_Motor_RPM
+ 1000              	.LVL134:
+ 271:main.c        ****                 printf("speed -> 2\r\n");
+ 1001              		.loc 1 271 0
+ 1002 00ea 1E48     		ldr	r0, .L69+40
+ 1003 00ec FFF7FEFF 		bl	puts
+ 1004              	.LVL135:
+ 272:main.c        ****             break;
+ 1005              		.loc 1 272 0
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 24
+
+
+ 1006 00f0 1EE0     		b	.L62
+ 1007              	.L67:
+ 273:main.c        ****                 
+ 274:main.c        ****             case 3:
+ 275:main.c        ****                 LED_R_Write(1);LED_G_Write(1);LED_B_Write(0);
+ 1008              		.loc 1 275 0
+ 1009 00f2 0120     		movs	r0, #1
+ 1010 00f4 FFF7FEFF 		bl	LED_R_Write
+ 1011              	.LVL136:
+ 1012 00f8 0120     		movs	r0, #1
+ 1013 00fa FFF7FEFF 		bl	LED_G_Write
+ 1014              	.LVL137:
+ 1015 00fe 0020     		movs	r0, #0
+ 1016 0100 FFF7FEFF 		bl	LED_B_Write
+ 1017              	.LVL138:
+ 276:main.c        ****                 Set_Motor_RPM(1000);  // 1000 rpm
+ 1018              		.loc 1 276 0
+ 1019 0104 1848     		ldr	r0, .L69+44
+ 1020 0106 FFF7FEFF 		bl	Set_Motor_RPM
+ 1021              	.LVL139:
+ 277:main.c        ****                 printf("speed -> 3\r\n");
+ 1022              		.loc 1 277 0
+ 1023 010a 1848     		ldr	r0, .L69+48
+ 1024 010c FFF7FEFF 		bl	puts
+ 1025              	.LVL140:
+ 278:main.c        ****             break;
+ 1026              		.loc 1 278 0
+ 1027 0110 0EE0     		b	.L62
+ 1028              	.L68:
+ 279:main.c        ****                 
+ 280:main.c        ****             case 4:
+ 281:main.c        ****                 LED_R_Write(0);LED_G_Write(0);LED_B_Write(0);
+ 1029              		.loc 1 281 0
+ 1030 0112 0020     		movs	r0, #0
+ 1031 0114 FFF7FEFF 		bl	LED_R_Write
+ 1032              	.LVL141:
+ 1033 0118 0020     		movs	r0, #0
+ 1034 011a FFF7FEFF 		bl	LED_G_Write
+ 1035              	.LVL142:
+ 1036 011e 0020     		movs	r0, #0
+ 1037 0120 FFF7FEFF 		bl	LED_B_Write
+ 1038              	.LVL143:
+ 282:main.c        ****                 Set_Motor_RPM(1988);  // 1488 rpm
+ 1039              		.loc 1 282 0
+ 1040 0124 1248     		ldr	r0, .L69+52
+ 1041 0126 FFF7FEFF 		bl	Set_Motor_RPM
+ 1042              	.LVL144:
+ 283:main.c        ****                 printf("speed -> 4\r\n");
+ 1043              		.loc 1 283 0
+ 1044 012a 1248     		ldr	r0, .L69+56
+ 1045 012c FFF7FEFF 		bl	puts
+ 1046              	.LVL145:
+ 1047              	.L62:
+ 284:main.c        ****             break;
+ 285:main.c        ****                 
+ 286:main.c        ****             default:
+ 287:main.c        ****                 break;        
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 25
+
+
+ 288:main.c        ****         }
+ 289:main.c        ****         speed_button_toggle = FALSE;
+ 1048              		.loc 1 289 0
+ 1049 0130 0021     		movs	r1, #0
+ 1050 0132 7523     		movs	r3, #117
+ 1051 0134 014A     		ldr	r2, .L69
+ 1052 0136 D154     		strb	r1, [r2, r3]
+ 1053              	.L56:
+ 290:main.c        ****     }
+ 291:main.c        **** }
+ 1054              		.loc 1 291 0
+ 1055              		@ sp needed
+ 1056 0138 70BD     		pop	{r4, r5, r6, pc}
+ 1057              	.L70:
+ 1058 013a C046     		.align	2
+ 1059              	.L69:
+ 1060 013c 00000000 		.word	.LANCHOR0
+ 1061 0140 44000000 		.word	.LC9
+ 1062 0144 64000000 		.word	.LC11
+ 1063 0148 78000000 		.word	.LC13
+ 1064 014c 00000000 		.word	.L64
+ 1065 0150 00001444 		.word	1142161408
+ 1066 0154 94000000 		.word	.LC16
+ 1067 0158 00803144 		.word	1144094720
+ 1068 015c A0000000 		.word	.LC18
+ 1069 0160 00004C44 		.word	1145831424
+ 1070 0164 AC000000 		.word	.LC20
+ 1071 0168 00007A44 		.word	1148846080
+ 1072 016c B8000000 		.word	.LC22
+ 1073 0170 0080F844 		.word	1157136384
+ 1074 0174 C4000000 		.word	.LC24
+ 1075              		.cfi_endproc
+ 1076              	.LFE43:
+ 1077              		.size	Read_Button_status, .-Read_Button_status
+ 1078              		.section	.text.main,"ax",%progbits
+ 1079              		.align	2
+ 1080              		.global	main
+ 1081              		.code	16
+ 1082              		.thumb_func
+ 1083              		.type	main, %function
+ 1084              	main:
+ 1085              	.LFB44:
+ 292:main.c        **** 
+ 293:main.c        **** 
+ 294:main.c        **** int main(void)
+ 295:main.c        **** {
+ 1086              		.loc 1 295 0
+ 1087              		.cfi_startproc
+ 1088              		@ args = 0, pretend = 0, frame = 16
+ 1089              		@ frame_needed = 0, uses_anonymous_args = 0
+ 1090 0000 F0B5     		push	{r4, r5, r6, r7, lr}
+ 1091              		.cfi_def_cfa_offset 20
+ 1092              		.cfi_offset 4, -20
+ 1093              		.cfi_offset 5, -16
+ 1094              		.cfi_offset 6, -12
+ 1095              		.cfi_offset 7, -8
+ 1096              		.cfi_offset 14, -4
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 26
+
+
+ 1097 0002 89B0     		sub	sp, sp, #36
+ 1098              		.cfi_def_cfa_offset 56
+ 296:main.c        ****     CyGlobalIntEnable; /* Enable global interrupts. */
+ 1099              		.loc 1 296 0
+ 1100              		.syntax divided
+ 1101              	@ 296 "main.c" 1
+ 1102 0004 62B6     		CPSIE   i
+ 1103              	@ 0 "" 2
+ 297:main.c        ****     // Configure the SysTick timer to generate interrupt every 1 ms and start its operation.
+ 298:main.c        ****     CySysTickStart();
+ 1104              		.loc 1 298 0
+ 1105              		.thumb
+ 1106              		.syntax unified
+ 1107 0006 FFF7FEFF 		bl	CySysTickStart
+ 1108              	.LVL146:
+ 299:main.c        **** 
+ 300:main.c        ****     // Find unused callback slot. 
+ 301:main.c        ****     unsigned char i;
+ 302:main.c        ****     for (i = 0u; i < CY_SYS_SYST_NUM_OF_CALLBACKS; ++i)
+ 1109              		.loc 1 302 0
+ 1110 000a 0024     		movs	r4, #0
+ 1111 000c 0BE0     		b	.L72
+ 1112              	.LVL147:
+ 1113              	.L75:
+ 303:main.c        ****     {
+ 304:main.c        ****         if (CySysTickGetCallback(i) == NULL)
+ 1114              		.loc 1 304 0
+ 1115 000e 2000     		movs	r0, r4
+ 1116 0010 FFF7FEFF 		bl	CySysTickGetCallback
+ 1117              	.LVL148:
+ 1118 0014 0028     		cmp	r0, #0
+ 1119 0016 04D1     		bne	.L73
+ 305:main.c        ****         {
+ 306:main.c        ****             /* Set callback */
+ 307:main.c        ****             CySysTickSetCallback(i, SysTickISRCallback);
+ 1120              		.loc 1 307 0
+ 1121 0018 3F49     		ldr	r1, .L78
+ 1122 001a 2000     		movs	r0, r4
+ 1123 001c FFF7FEFF 		bl	CySysTickSetCallback
+ 1124              	.LVL149:
+ 308:main.c        ****             break;
+ 1125              		.loc 1 308 0
+ 1126 0020 03E0     		b	.L74
+ 1127              	.L73:
+ 302:main.c        ****     {
+ 1128              		.loc 1 302 0 discriminator 2
+ 1129 0022 0134     		adds	r4, r4, #1
+ 1130              	.LVL150:
+ 1131 0024 E4B2     		uxtb	r4, r4
+ 1132              	.LVL151:
+ 1133              	.L72:
+ 302:main.c        ****     {
+ 1134              		.loc 1 302 0 is_stmt 0 discriminator 1
+ 1135 0026 042C     		cmp	r4, #4
+ 1136 0028 F1D9     		bls	.L75
+ 1137              	.L74:
+ 309:main.c        ****         }
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 27
+
+
+ 310:main.c        ****     }
+ 311:main.c        ****     
+ 312:main.c        ****     PWM_Motor_Start();
+ 1138              		.loc 1 312 0 is_stmt 1
+ 1139 002a FFF7FEFF 		bl	PWM_Motor_Start
+ 1140              	.LVL152:
+ 313:main.c        ****     // PWM时钟是1MHz:
+ 314:main.c        ****     PWM_Motor_WritePeriod(999);  // 10KHz = 1MHz / 1000, 精度0.1%
+ 1141              		.loc 1 314 0
+ 1142 002e 3B48     		ldr	r0, .L78+4
+ 1143 0030 FFF7FEFF 		bl	PWM_Motor_WritePeriod
+ 1144              	.LVL153:
+ 315:main.c        ****     
+ 316:main.c        ****     Timer_Start();
+ 1145              		.loc 1 316 0
+ 1146 0034 FFF7FEFF 		bl	Timer_Start
+ 1147              	.LVL154:
+ 317:main.c        ****     isr_capture_StartEx(TCPWM_Capture_ISR);
+ 1148              		.loc 1 317 0
+ 1149 0038 3948     		ldr	r0, .L78+8
+ 1150 003a FFF7FEFF 		bl	isr_capture_StartEx
+ 1151              	.LVL155:
+ 318:main.c        ****     
+ 319:main.c        ****     UART_Debug_Start();
+ 1152              		.loc 1 319 0
+ 1153 003e FFF7FEFF 		bl	UART_Debug_Start
+ 1154              	.LVL156:
+ 320:main.c        ****     CyDelay(100);  // 等待UART稳定
+ 1155              		.loc 1 320 0
+ 1156 0042 6420     		movs	r0, #100
+ 1157 0044 FFF7FEFF 		bl	CyDelay
+ 1158              	.LVL157:
+ 321:main.c        ****     LED_R_Write(1);LED_G_Write(1);LED_B_Write(1);
+ 1159              		.loc 1 321 0
+ 1160 0048 0120     		movs	r0, #1
+ 1161 004a FFF7FEFF 		bl	LED_R_Write
+ 1162              	.LVL158:
+ 1163 004e 0120     		movs	r0, #1
+ 1164 0050 FFF7FEFF 		bl	LED_G_Write
+ 1165              	.LVL159:
+ 1166 0054 0120     		movs	r0, #1
+ 1167 0056 FFF7FEFF 		bl	LED_B_Write
+ 1168              	.LVL160:
+ 322:main.c        ****     /* Place your initialization/startup code here (e.g. MyInst_Start()) */
+ 323:main.c        **** 
+ 324:main.c        ****     printf("Start Motor test with Bang-Bang control...\r\n");
+ 1169              		.loc 1 324 0
+ 1170 005a 3248     		ldr	r0, .L78+12
+ 1171 005c FFF7FEFF 		bl	puts
+ 1172              	.LVL161:
+ 325:main.c        ****     printf("Deadzone: +/-5 RPM, Step: 0.2%%-2.0%% based on error\r\n");
+ 1173              		.loc 1 325 0
+ 1174 0060 3148     		ldr	r0, .L78+16
+ 1175 0062 FFF7FEFF 		bl	printf
+ 1176              	.LVL162:
+ 326:main.c        ****     
+ 327:main.c        ****     Set_Motor_RPM(592);
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 28
+
+
+ 1177              		.loc 1 327 0
+ 1178 0066 3148     		ldr	r0, .L78+20
+ 1179 0068 FFF7FEFF 		bl	Set_Motor_RPM
+ 1180              	.LVL163:
+ 328:main.c        ****     CyDelay(2000);
+ 1181              		.loc 1 328 0
+ 1182 006c FA20     		movs	r0, #250
+ 1183 006e C000     		lsls	r0, r0, #3
+ 1184 0070 FFF7FEFF 		bl	CyDelay
+ 1185              	.LVL164:
+ 1186              	.L77:
+ 329:main.c        **** 
+ 330:main.c        ****     for(;;)
+ 331:main.c        ****     {
+ 332:main.c        ****         Read_Button_status();
+ 1187              		.loc 1 332 0
+ 1188 0074 FFF7FEFF 		bl	Read_Button_status
+ 1189              	.LVL165:
+ 333:main.c        **** 
+ 334:main.c        ****         // Bang-Bang闭环控制 - 已禁用，使用开环控制
+ 335:main.c        ****         // if(!Speed_Control_Timer_Reload)
+ 336:main.c        ****         // {
+ 337:main.c        ****         //     BangBang_Speed_Control();
+ 338:main.c        ****         //     Speed_Control_Timer_Reload = 20;
+ 339:main.c        ****         // }
+ 340:main.c        ****         
+ 341:main.c        ****         if(!Debug_Uart_Send_timer_reload)
+ 1190              		.loc 1 341 0
+ 1191 0078 2D4B     		ldr	r3, .L78+24
+ 1192 007a 1B88     		ldrh	r3, [r3]
+ 1193 007c 002B     		cmp	r3, #0
+ 1194 007e 47D1     		bne	.L76
+ 1195              	.LBB7:
+ 342:main.c        ****         {
+ 343:main.c        ****             uint16_t current_compare = PWM_Motor_ReadCompare();
+ 1196              		.loc 1 343 0
+ 1197 0080 FFF7FEFF 		bl	PWM_Motor_ReadCompare
+ 1198              	.LVL166:
+ 1199 0084 85B2     		uxth	r5, r0
+ 1200              	.LVL167:
+ 344:main.c        ****             uint16_t period = PWM_Motor_ReadPeriod();
+ 1201              		.loc 1 344 0
+ 1202 0086 FFF7FEFF 		bl	PWM_Motor_ReadPeriod
+ 1203              	.LVL168:
+ 1204 008a 0400     		movs	r4, r0
+ 1205              	.LVL169:
+ 345:main.c        ****             float actual_duty = (float)current_compare * 100.0f / period;
+ 1206              		.loc 1 345 0
+ 1207 008c 2800     		movs	r0, r5
+ 1208 008e FFF7FEFF 		bl	__aeabi_ui2f
+ 1209              	.LVL170:
+ 1210 0092 2849     		ldr	r1, .L78+28
+ 1211 0094 FFF7FEFF 		bl	__aeabi_fmul
+ 1212              	.LVL171:
+ 1213 0098 051C     		adds	r5, r0, #0
+ 1214              	.LVL172:
+ 1215 009a 2004     		lsls	r0, r4, #16
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 29
+
+
+ 1216 009c 000C     		lsrs	r0, r0, #16
+ 1217 009e FFF7FEFF 		bl	__aeabi_i2f
+ 1218              	.LVL173:
+ 1219 00a2 011C     		adds	r1, r0, #0
+ 1220 00a4 281C     		adds	r0, r5, #0
+ 1221 00a6 FFF7FEFF 		bl	__aeabi_fdiv
+ 1222              	.LVL174:
+ 1223 00aa 0590     		str	r0, [sp, #20]
+ 1224              	.LVL175:
+ 346:main.c        ****             int error = (int)(target_rpm - current_rpm);
+ 1225              		.loc 1 346 0
+ 1226 00ac 224C     		ldr	r4, .L78+32
+ 1227              	.LVL176:
+ 1228 00ae 256F     		ldr	r5, [r4, #112]
+ 1229 00b0 616E     		ldr	r1, [r4, #100]
+ 1230 00b2 281C     		adds	r0, r5, #0
+ 1231              	.LVL177:
+ 1232 00b4 FFF7FEFF 		bl	__aeabi_fsub
+ 1233              	.LVL178:
+ 1234 00b8 FFF7FEFF 		bl	__aeabi_f2iz
+ 1235              	.LVL179:
+ 1236 00bc 0700     		movs	r7, r0
+ 1237              	.LVL180:
+ 347:main.c        ****             
+ 348:main.c        ****             printf("Tgt:%d, Raw:%d, Flt:%d, Err:%d, Per:%d, Duty:%d.%d%%\r\n", 
+ 1238              		.loc 1 348 0
+ 1239 00be 666E     		ldr	r6, [r4, #100]
+ 349:main.c        ****                    (int)target_rpm, (int)debug_instant_rpm, (int)current_rpm, error,
+ 350:main.c        ****                    (int)debug_period,
+ 351:main.c        ****                    (int)actual_duty, (int)(actual_duty*10)%10);
+ 1240              		.loc 1 351 0
+ 1241 00c0 1E49     		ldr	r1, .L78+36
+ 1242 00c2 0598     		ldr	r0, [sp, #20]
+ 1243              	.LVL181:
+ 1244 00c4 FFF7FEFF 		bl	__aeabi_fmul
+ 1245              	.LVL182:
+ 1246 00c8 FFF7FEFF 		bl	__aeabi_f2iz
+ 1247              	.LVL183:
+ 1248 00cc 0690     		str	r0, [sp, #24]
+ 348:main.c        ****                    (int)target_rpm, (int)debug_instant_rpm, (int)current_rpm, error,
+ 1249              		.loc 1 348 0
+ 1250 00ce 301C     		adds	r0, r6, #0
+ 1251 00d0 FFF7FEFF 		bl	__aeabi_f2iz
+ 1252              	.LVL184:
+ 1253 00d4 0600     		movs	r6, r0
+ 1254 00d6 A068     		ldr	r0, [r4, #8]
+ 1255 00d8 FFF7FEFF 		bl	__aeabi_f2iz
+ 1256              	.LVL185:
+ 1257 00dc 0790     		str	r0, [sp, #28]
+ 1258 00de 281C     		adds	r0, r5, #0
+ 1259 00e0 FFF7FEFF 		bl	__aeabi_f2iz
+ 1260              	.LVL186:
+ 1261 00e4 0500     		movs	r5, r0
+ 1262 00e6 0A21     		movs	r1, #10
+ 1263 00e8 0698     		ldr	r0, [sp, #24]
+ 1264 00ea FFF7FEFF 		bl	__aeabi_idivmod
+ 1265              	.LVL187:
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 30
+
+
+ 1266 00ee 0391     		str	r1, [sp, #12]
+ 1267 00f0 0598     		ldr	r0, [sp, #20]
+ 1268 00f2 FFF7FEFF 		bl	__aeabi_f2iz
+ 1269              	.LVL188:
+ 1270 00f6 0290     		str	r0, [sp, #8]
+ 1271 00f8 6368     		ldr	r3, [r4, #4]
+ 1272 00fa 0193     		str	r3, [sp, #4]
+ 1273 00fc 0097     		str	r7, [sp]
+ 1274 00fe 3300     		movs	r3, r6
+ 1275 0100 079A     		ldr	r2, [sp, #28]
+ 1276 0102 2900     		movs	r1, r5
+ 1277 0104 0E48     		ldr	r0, .L78+40
+ 1278 0106 FFF7FEFF 		bl	printf
+ 1279              	.LVL189:
+ 352:main.c        ****             
+ 353:main.c        ****             Debug_Uart_Send_timer_reload = 200;
+ 1280              		.loc 1 353 0
+ 1281 010a C822     		movs	r2, #200
+ 1282 010c 084B     		ldr	r3, .L78+24
+ 1283 010e 1A80     		strh	r2, [r3]
+ 1284              	.LVL190:
+ 1285              	.L76:
+ 1286              	.LBE7:
+ 354:main.c        ****         }
+ 355:main.c        ****         
+ 356:main.c        ****         CyDelay(5);
+ 1287              		.loc 1 356 0
+ 1288 0110 0520     		movs	r0, #5
+ 1289 0112 FFF7FEFF 		bl	CyDelay
+ 1290              	.LVL191:
+ 357:main.c        ****     }
+ 1291              		.loc 1 357 0
+ 1292 0116 ADE7     		b	.L77
+ 1293              	.L79:
+ 1294              		.align	2
+ 1295              	.L78:
+ 1296 0118 00000000 		.word	SysTickISRCallback
+ 1297 011c E7030000 		.word	999
+ 1298 0120 00000000 		.word	TCPWM_Capture_ISR
+ 1299 0124 D0000000 		.word	.LC28
+ 1300 0128 FC000000 		.word	.LC30
+ 1301 012c 00001444 		.word	1142161408
+ 1302 0130 00000000 		.word	.LANCHOR1
+ 1303 0134 0000C842 		.word	1120403456
+ 1304 0138 00000000 		.word	.LANCHOR0
+ 1305 013c 00002041 		.word	1092616192
+ 1306 0140 34010000 		.word	.LC34
+ 1307              		.cfi_endproc
+ 1308              	.LFE44:
+ 1309              		.size	main, .-main
+ 1310              		.global	speed_button_state
+ 1311              		.global	speed_button_toggle
+ 1312              		.global	speed_button_flag
+ 1313              		.global	Speed_Button_Debounce_Timer_Reload
+ 1314              		.global	Speed_Control_Timer_Reload
+ 1315              		.global	Debug_Uart_Send_timer_reload
+ 1316              		.global	debug_instant_rpm
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 31
+
+
+ 1317              		.global	debug_period
+ 1318              		.global	target_rpm
+ 1319              		.global	current_fg_freq
+ 1320              		.global	current_rpm
+ 1321              		.data
+ 1322              		.align	1
+ 1323              		.set	.LANCHOR1,. + 0
+ 1324              		.type	Debug_Uart_Send_timer_reload, %object
+ 1325              		.size	Debug_Uart_Send_timer_reload, 2
+ 1326              	Debug_Uart_Send_timer_reload:
+ 1327 0000 C800     		.short	200
+ 1328              		.type	Speed_Control_Timer_Reload, %object
+ 1329              		.size	Speed_Control_Timer_Reload, 2
+ 1330              	Speed_Control_Timer_Reload:
+ 1331 0002 1400     		.short	20
+ 1332              		.section	.rodata.str1.4,"aMS",%progbits,1
+ 1333              		.align	2
+ 1334              	.LC6:
+ 1335 0000 54617267 		.ascii	"Target RPM=%d, Initial Duty=%.1f%%, Compare=%d (fil"
+ 1335      65742052 
+ 1335      504D3D25 
+ 1335      642C2049 
+ 1335      6E697469 
+ 1336 0033 74657220 		.ascii	"ter cleared)\015\012\000"
+ 1336      636C6561 
+ 1336      72656429 
+ 1336      0D0A00
+ 1337 0042 0000     		.space	2
+ 1338              	.LC9:
+ 1339 0044 42757474 		.ascii	"Button up, flag=%d, toggle=%d\015\012\000"
+ 1339      6F6E2075 
+ 1339      702C2066 
+ 1339      6C61673D 
+ 1339      25642C20 
+ 1340              	.LC11:
+ 1341 0064 62757474 		.ascii	"button pressed...\015\000"
+ 1341      6F6E2070 
+ 1341      72657373 
+ 1341      65642E2E 
+ 1341      2E0D00
+ 1342 0077 00       		.space	1
+ 1343              	.LC13:
+ 1344 0078 73706565 		.ascii	"speed_button_state = %d\015\012\000"
+ 1344      645F6275 
+ 1344      74746F6E 
+ 1344      5F737461 
+ 1344      7465203D 
+ 1345 0092 0000     		.space	2
+ 1346              	.LC16:
+ 1347 0094 73706565 		.ascii	"speed -> 0\015\000"
+ 1347      64202D3E 
+ 1347      20300D00 
+ 1348              	.LC18:
+ 1349 00a0 73706565 		.ascii	"speed -> 1\015\000"
+ 1349      64202D3E 
+ 1349      20310D00 
+ 1350              	.LC20:
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 32
+
+
+ 1351 00ac 73706565 		.ascii	"speed -> 2\015\000"
+ 1351      64202D3E 
+ 1351      20320D00 
+ 1352              	.LC22:
+ 1353 00b8 73706565 		.ascii	"speed -> 3\015\000"
+ 1353      64202D3E 
+ 1353      20330D00 
+ 1354              	.LC24:
+ 1355 00c4 73706565 		.ascii	"speed -> 4\015\000"
+ 1355      64202D3E 
+ 1355      20340D00 
+ 1356              	.LC28:
+ 1357 00d0 53746172 		.ascii	"Start Motor test with Bang-Bang control...\015\000"
+ 1357      74204D6F 
+ 1357      746F7220 
+ 1357      74657374 
+ 1357      20776974 
+ 1358              	.LC30:
+ 1359 00fc 44656164 		.ascii	"Deadzone: +/-5 RPM, Step: 0.2%%-2.0%% based on erro"
+ 1359      7A6F6E65 
+ 1359      3A202B2F 
+ 1359      2D352052 
+ 1359      504D2C20 
+ 1360 012f 720D0A00 		.ascii	"r\015\012\000"
+ 1361 0133 00       		.space	1
+ 1362              	.LC34:
+ 1363 0134 5467743A 		.ascii	"Tgt:%d, Raw:%d, Flt:%d, Err:%d, Per:%d, Duty:%d.%d%"
+ 1363      25642C20 
+ 1363      5261773A 
+ 1363      25642C20 
+ 1363      466C743A 
+ 1364 0167 250D0A00 		.ascii	"%\015\012\000"
+ 1365              		.bss
+ 1366              		.align	2
+ 1367              		.set	.LANCHOR0,. + 0
+ 1368              		.type	last_capture.6473, %object
+ 1369              		.size	last_capture.6473, 4
+ 1370              	last_capture.6473:
+ 1371 0000 00000000 		.space	4
+ 1372              		.type	debug_period, %object
+ 1373              		.size	debug_period, 4
+ 1374              	debug_period:
+ 1375 0004 00000000 		.space	4
+ 1376              		.type	debug_instant_rpm, %object
+ 1377              		.size	debug_instant_rpm, 4
+ 1378              	debug_instant_rpm:
+ 1379 0008 00000000 		.space	4
+ 1380              		.type	rpm_history_index, %object
+ 1381              		.size	rpm_history_index, 1
+ 1382              	rpm_history_index:
+ 1383 000c 00       		.space	1
+ 1384 000d 000000   		.space	3
+ 1385              		.type	rpm_history, %object
+ 1386              		.size	rpm_history, 80
+ 1387              	rpm_history:
+ 1388 0010 00000000 		.space	80
+ 1388      00000000 
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 33
+
+
+ 1388      00000000 
+ 1388      00000000 
+ 1388      00000000 
+ 1389              		.type	rpm_history_valid_count, %object
+ 1390              		.size	rpm_history_valid_count, 1
+ 1391              	rpm_history_valid_count:
+ 1392 0060 00       		.space	1
+ 1393 0061 000000   		.space	3
+ 1394              		.type	current_rpm, %object
+ 1395              		.size	current_rpm, 4
+ 1396              	current_rpm:
+ 1397 0064 00000000 		.space	4
+ 1398              		.type	current_fg_freq, %object
+ 1399              		.size	current_fg_freq, 4
+ 1400              	current_fg_freq:
+ 1401 0068 00000000 		.space	4
+ 1402              		.type	Speed_Button_Debounce_Timer_Reload, %object
+ 1403              		.size	Speed_Button_Debounce_Timer_Reload, 2
+ 1404              	Speed_Button_Debounce_Timer_Reload:
+ 1405 006c 0000     		.space	2
+ 1406              		.type	FiveMsCount.6469, %object
+ 1407              		.size	FiveMsCount.6469, 1
+ 1408              	FiveMsCount.6469:
+ 1409 006e 00       		.space	1
+ 1410 006f 00       		.space	1
+ 1411              		.type	target_rpm, %object
+ 1412              		.size	target_rpm, 4
+ 1413              	target_rpm:
+ 1414 0070 00000000 		.space	4
+ 1415              		.type	speed_button_flag, %object
+ 1416              		.size	speed_button_flag, 1
+ 1417              	speed_button_flag:
+ 1418 0074 00       		.space	1
+ 1419              		.type	speed_button_toggle, %object
+ 1420              		.size	speed_button_toggle, 1
+ 1421              	speed_button_toggle:
+ 1422 0075 00       		.space	1
+ 1423              		.type	speed_button_state, %object
+ 1424              		.size	speed_button_state, 1
+ 1425              	speed_button_state:
+ 1426 0076 00       		.space	1
+ 1427              		.text
+ 1428              	.Letext0:
+ 1429              		.file 2 "c:\\program files (x86)\\cypress\\psoc creator\\4.4\\psoc creator\\import\\gnu\\arm\\5.4.
+ 1430              		.file 3 "c:\\program files (x86)\\cypress\\psoc creator\\4.4\\psoc creator\\import\\gnu\\arm\\5.4.
+ 1431              		.file 4 "Generated_Source\\PSoC4/cytypes.h"
+ 1432              		.file 5 "Generated_Source\\PSoC4/Timer.h"
+ 1433              		.file 6 "Generated_Source\\PSoC4/UART_Debug_SPI_UART.h"
+ 1434              		.file 7 "Generated_Source\\PSoC4/PWM_Motor.h"
+ 1435              		.file 8 "c:\\program files (x86)\\cypress\\psoc creator\\4.4\\psoc creator\\import\\gnu\\arm\\5.4.
+ 1436              		.file 9 "Generated_Source\\PSoC4/Speed_button.h"
+ 1437              		.file 10 "Generated_Source\\PSoC4/LED_R.h"
+ 1438              		.file 11 "Generated_Source\\PSoC4/LED_G.h"
+ 1439              		.file 12 "Generated_Source\\PSoC4/LED_B.h"
+ 1440              		.file 13 "Generated_Source\\PSoC4/CyLib.h"
+ 1441              		.file 14 "Generated_Source\\PSoC4/isr_capture.h"
+ 1442              		.file 15 "Generated_Source\\PSoC4/UART_Debug.h"
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 34
+
+
+ 1443              		.file 16 "<built-in>"
+ 1444              		.section	.debug_info,"",%progbits
+ 1445              	.Ldebug_info0:
+ 1446 0000 DA090000 		.4byte	0x9da
+ 1447 0004 0400     		.2byte	0x4
+ 1448 0006 00000000 		.4byte	.Ldebug_abbrev0
+ 1449 000a 04       		.byte	0x4
+ 1450 000b 01       		.uleb128 0x1
+ 1451 000c 47020000 		.4byte	.LASF79
+ 1452 0010 0C       		.byte	0xc
+ 1453 0011 63040000 		.4byte	.LASF80
+ 1454 0015 B1030000 		.4byte	.LASF81
+ 1455 0019 18000000 		.4byte	.Ldebug_ranges0+0x18
+ 1456 001d 00000000 		.4byte	0
+ 1457 0021 00000000 		.4byte	.Ldebug_line0
+ 1458 0025 02       		.uleb128 0x2
+ 1459 0026 04       		.byte	0x4
+ 1460 0027 04       		.byte	0x4
+ 1461 0028 3A010000 		.4byte	.LASF0
+ 1462 002c 02       		.uleb128 0x2
+ 1463 002d 01       		.byte	0x1
+ 1464 002e 06       		.byte	0x6
+ 1465 002f D5020000 		.4byte	.LASF1
+ 1466 0033 03       		.uleb128 0x3
+ 1467 0034 66050000 		.4byte	.LASF4
+ 1468 0038 02       		.byte	0x2
+ 1469 0039 1D       		.byte	0x1d
+ 1470 003a 3E000000 		.4byte	0x3e
+ 1471 003e 02       		.uleb128 0x2
+ 1472 003f 01       		.byte	0x1
+ 1473 0040 08       		.byte	0x8
+ 1474 0041 E7010000 		.4byte	.LASF2
+ 1475 0045 02       		.uleb128 0x2
+ 1476 0046 02       		.byte	0x2
+ 1477 0047 05       		.byte	0x5
+ 1478 0048 5D000000 		.4byte	.LASF3
+ 1479 004c 03       		.uleb128 0x3
+ 1480 004d C6000000 		.4byte	.LASF5
+ 1481 0051 02       		.byte	0x2
+ 1482 0052 2B       		.byte	0x2b
+ 1483 0053 57000000 		.4byte	0x57
+ 1484 0057 02       		.uleb128 0x2
+ 1485 0058 02       		.byte	0x2
+ 1486 0059 07       		.byte	0x7
+ 1487 005a E8030000 		.4byte	.LASF6
+ 1488 005e 02       		.uleb128 0x2
+ 1489 005f 04       		.byte	0x4
+ 1490 0060 05       		.byte	0x5
+ 1491 0061 8F010000 		.4byte	.LASF7
+ 1492 0065 03       		.uleb128 0x3
+ 1493 0066 B0040000 		.4byte	.LASF8
+ 1494 006a 02       		.byte	0x2
+ 1495 006b 41       		.byte	0x41
+ 1496 006c 70000000 		.4byte	0x70
+ 1497 0070 02       		.uleb128 0x2
+ 1498 0071 04       		.byte	0x4
+ 1499 0072 07       		.byte	0x7
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 35
+
+
+ 1500 0073 35030000 		.4byte	.LASF9
+ 1501 0077 02       		.uleb128 0x2
+ 1502 0078 08       		.byte	0x8
+ 1503 0079 05       		.byte	0x5
+ 1504 007a 4C010000 		.4byte	.LASF10
+ 1505 007e 02       		.uleb128 0x2
+ 1506 007f 08       		.byte	0x8
+ 1507 0080 07       		.byte	0x7
+ 1508 0081 E1020000 		.4byte	.LASF11
+ 1509 0085 04       		.uleb128 0x4
+ 1510 0086 04       		.byte	0x4
+ 1511 0087 05       		.byte	0x5
+ 1512 0088 696E7400 		.ascii	"int\000"
+ 1513 008c 02       		.uleb128 0x2
+ 1514 008d 04       		.byte	0x4
+ 1515 008e 07       		.byte	0x7
+ 1516 008f 13030000 		.4byte	.LASF12
+ 1517 0093 03       		.uleb128 0x3
+ 1518 0094 00010000 		.4byte	.LASF13
+ 1519 0098 03       		.byte	0x3
+ 1520 0099 18       		.byte	0x18
+ 1521 009a 33000000 		.4byte	0x33
+ 1522 009e 03       		.uleb128 0x3
+ 1523 009f 98030000 		.4byte	.LASF14
+ 1524 00a3 03       		.byte	0x3
+ 1525 00a4 24       		.byte	0x24
+ 1526 00a5 4C000000 		.4byte	0x4c
+ 1527 00a9 03       		.uleb128 0x3
+ 1528 00aa F8020000 		.4byte	.LASF15
+ 1529 00ae 03       		.byte	0x3
+ 1530 00af 30       		.byte	0x30
+ 1531 00b0 65000000 		.4byte	0x65
+ 1532 00b4 05       		.uleb128 0x5
+ 1533 00b5 5C040000 		.4byte	.LASF16
+ 1534 00b9 04       		.byte	0x4
+ 1535 00ba FD01     		.2byte	0x1fd
+ 1536 00bc 70000000 		.4byte	0x70
+ 1537 00c0 02       		.uleb128 0x2
+ 1538 00c1 08       		.byte	0x8
+ 1539 00c2 04       		.byte	0x4
+ 1540 00c3 93040000 		.4byte	.LASF17
+ 1541 00c7 02       		.uleb128 0x2
+ 1542 00c8 01       		.byte	0x1
+ 1543 00c9 08       		.byte	0x8
+ 1544 00ca 93030000 		.4byte	.LASF18
+ 1545 00ce 02       		.uleb128 0x2
+ 1546 00cf 08       		.byte	0x8
+ 1547 00d0 04       		.byte	0x4
+ 1548 00d1 00000000 		.4byte	.LASF19
+ 1549 00d5 02       		.uleb128 0x2
+ 1550 00d6 04       		.byte	0x4
+ 1551 00d7 07       		.byte	0x7
+ 1552 00d8 28050000 		.4byte	.LASF20
+ 1553 00dc 06       		.uleb128 0x6
+ 1554 00dd 04       		.byte	0x4
+ 1555 00de C7000000 		.4byte	0xc7
+ 1556 00e2 07       		.uleb128 0x7
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 36
+
+
+ 1557 00e3 4A040000 		.4byte	.LASF31
+ 1558 00e7 01       		.byte	0x1
+ 1559 00e8 4B       		.byte	0x4b
+ 1560 00e9 00000000 		.4byte	.LFB39
+ 1561 00ed E0000000 		.4byte	.LFE39-.LFB39
+ 1562 00f1 01       		.uleb128 0x1
+ 1563 00f2 9C       		.byte	0x9c
+ 1564 00f3 97010000 		.4byte	0x197
+ 1565 00f7 08       		.uleb128 0x8
+ 1566 00f8 14010000 		.4byte	.LASF21
+ 1567 00fc 01       		.byte	0x1
+ 1568 00fd 4D       		.byte	0x4d
+ 1569 00fe A9000000 		.4byte	0xa9
+ 1570 0102 05       		.uleb128 0x5
+ 1571 0103 03       		.byte	0x3
+ 1572 0104 00000000 		.4byte	last_capture.6473
+ 1573 0108 09       		.uleb128 0x9
+ 1574 0109 3A040000 		.4byte	.LASF22
+ 1575 010d 01       		.byte	0x1
+ 1576 010e 4E       		.byte	0x4e
+ 1577 010f A9000000 		.4byte	0xa9
+ 1578 0113 00000000 		.4byte	.LLST0
+ 1579 0117 09       		.uleb128 0x9
+ 1580 0118 B6010000 		.4byte	.LASF23
+ 1581 011c 01       		.byte	0x1
+ 1582 011d 52       		.byte	0x52
+ 1583 011e A9000000 		.4byte	0xa9
+ 1584 0122 1E000000 		.4byte	.LLST1
+ 1585 0126 0A       		.uleb128 0xa
+ 1586 0127 32000000 		.4byte	.LBB2
+ 1587 012b 92000000 		.4byte	.LBE2-.LBB2
+ 1588 012f 7E010000 		.4byte	0x17e
+ 1589 0133 09       		.uleb128 0x9
+ 1590 0134 21010000 		.4byte	.LASF24
+ 1591 0138 01       		.byte	0x1
+ 1592 0139 61       		.byte	0x61
+ 1593 013a 25000000 		.4byte	0x25
+ 1594 013e 3C000000 		.4byte	.LLST2
+ 1595 0142 09       		.uleb128 0x9
+ 1596 0143 3B020000 		.4byte	.LASF25
+ 1597 0147 01       		.byte	0x1
+ 1598 0148 62       		.byte	0x62
+ 1599 0149 25000000 		.4byte	0x25
+ 1600 014d 4F000000 		.4byte	.LLST3
+ 1601 0151 0B       		.uleb128 0xb
+ 1602 0152 64000000 		.4byte	.LBB3
+ 1603 0156 60000000 		.4byte	.LBE3-.LBB3
+ 1604 015a 0C       		.uleb128 0xc
+ 1605 015b 73756D00 		.ascii	"sum\000"
+ 1606 015f 01       		.byte	0x1
+ 1607 0160 72       		.byte	0x72
+ 1608 0161 25000000 		.4byte	0x25
+ 1609 0165 6D000000 		.4byte	.LLST4
+ 1610 0169 0D       		.uleb128 0xd
+ 1611 016a 00000000 		.4byte	.Ldebug_ranges0+0
+ 1612 016e 0C       		.uleb128 0xc
+ 1613 016f 6900     		.ascii	"i\000"
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 37
+
+
+ 1614 0171 01       		.byte	0x1
+ 1615 0172 73       		.byte	0x73
+ 1616 0173 93000000 		.4byte	0x93
+ 1617 0177 A6000000 		.4byte	.LLST5
+ 1618 017b 00       		.byte	0
+ 1619 017c 00       		.byte	0
+ 1620 017d 00       		.byte	0
+ 1621 017e 0E       		.uleb128 0xe
+ 1622 017f 06000000 		.4byte	.LVL0
+ 1623 0183 E6080000 		.4byte	0x8e6
+ 1624 0187 0F       		.uleb128 0xf
+ 1625 0188 0E000000 		.4byte	.LVL3
+ 1626 018c F2080000 		.4byte	0x8f2
+ 1627 0190 10       		.uleb128 0x10
+ 1628 0191 01       		.uleb128 0x1
+ 1629 0192 50       		.byte	0x50
+ 1630 0193 01       		.uleb128 0x1
+ 1631 0194 32       		.byte	0x32
+ 1632 0195 00       		.byte	0
+ 1633 0196 00       		.byte	0
+ 1634 0197 11       		.uleb128 0x11
+ 1635 0198 BF000000 		.4byte	.LASF28
+ 1636 019c 01       		.byte	0x1
+ 1637 019d 30       		.byte	0x30
+ 1638 019e 85000000 		.4byte	0x85
+ 1639 01a2 00000000 		.4byte	.LFB36
+ 1640 01a6 1C000000 		.4byte	.LFE36-.LFB36
+ 1641 01aa 01       		.uleb128 0x1
+ 1642 01ab 9C       		.byte	0x9c
+ 1643 01ac F4010000 		.4byte	0x1f4
+ 1644 01b0 12       		.uleb128 0x12
+ 1645 01b1 D1000000 		.4byte	.LASF26
+ 1646 01b5 01       		.byte	0x1
+ 1647 01b6 30       		.byte	0x30
+ 1648 01b7 85000000 		.4byte	0x85
+ 1649 01bb D0000000 		.4byte	.LLST6
+ 1650 01bf 13       		.uleb128 0x13
+ 1651 01c0 70747200 		.ascii	"ptr\000"
+ 1652 01c4 01       		.byte	0x1
+ 1653 01c5 30       		.byte	0x30
+ 1654 01c6 DC000000 		.4byte	0xdc
+ 1655 01ca F1000000 		.4byte	.LLST7
+ 1656 01ce 13       		.uleb128 0x13
+ 1657 01cf 6C656E00 		.ascii	"len\000"
+ 1658 01d3 01       		.byte	0x1
+ 1659 01d4 30       		.byte	0x30
+ 1660 01d5 85000000 		.4byte	0x85
+ 1661 01d9 1A010000 		.4byte	.LLST8
+ 1662 01dd 0C       		.uleb128 0xc
+ 1663 01de 6900     		.ascii	"i\000"
+ 1664 01e0 01       		.byte	0x1
+ 1665 01e1 32       		.byte	0x32
+ 1666 01e2 85000000 		.4byte	0x85
+ 1667 01e6 43010000 		.4byte	.LLST9
+ 1668 01ea 0E       		.uleb128 0xe
+ 1669 01eb 10000000 		.4byte	.LVL31
+ 1670 01ef FE080000 		.4byte	0x8fe
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 38
+
+
+ 1671 01f3 00       		.byte	0
+ 1672 01f4 14       		.uleb128 0x14
+ 1673 01f5 08010000 		.4byte	.LASF82
+ 1674 01f9 01       		.byte	0x1
+ 1675 01fa 3A       		.byte	0x3a
+ 1676 01fb 00000000 		.4byte	.LFB37
+ 1677 01ff 38000000 		.4byte	.LFE37-.LFB37
+ 1678 0203 01       		.uleb128 0x1
+ 1679 0204 9C       		.byte	0x9c
+ 1680 0205 15       		.uleb128 0x15
+ 1681 0206 4A000000 		.4byte	.LASF42
+ 1682 020a 01       		.byte	0x1
+ 1683 020b 40       		.byte	0x40
+ 1684 020c 00000000 		.4byte	.LFB38
+ 1685 0210 24000000 		.4byte	.LFE38-.LFB38
+ 1686 0214 01       		.uleb128 0x1
+ 1687 0215 9C       		.byte	0x9c
+ 1688 0216 35020000 		.4byte	0x235
+ 1689 021a 08       		.uleb128 0x8
+ 1690 021b 4C030000 		.4byte	.LASF27
+ 1691 021f 01       		.byte	0x1
+ 1692 0220 42       		.byte	0x42
+ 1693 0221 3E000000 		.4byte	0x3e
+ 1694 0225 05       		.uleb128 0x5
+ 1695 0226 03       		.byte	0x3
+ 1696 0227 6E000000 		.4byte	FiveMsCount.6469
+ 1697 022b 0E       		.uleb128 0xe
+ 1698 022c 1E000000 		.4byte	.LVL36
+ 1699 0230 F4010000 		.4byte	0x1f4
+ 1700 0234 00       		.byte	0
+ 1701 0235 16       		.uleb128 0x16
+ 1702 0236 2E010000 		.4byte	.LASF29
+ 1703 023a 01       		.byte	0x1
+ 1704 023b 7E       		.byte	0x7e
+ 1705 023c 25000000 		.4byte	0x25
+ 1706 0240 00000000 		.4byte	.LFB40
+ 1707 0244 58000000 		.4byte	.LFE40-.LFB40
+ 1708 0248 01       		.uleb128 0x1
+ 1709 0249 9C       		.byte	0x9c
+ 1710 024a 6D020000 		.4byte	0x26d
+ 1711 024e 13       		.uleb128 0x13
+ 1712 024f 72706D00 		.ascii	"rpm\000"
+ 1713 0253 01       		.byte	0x1
+ 1714 0254 7E       		.byte	0x7e
+ 1715 0255 25000000 		.4byte	0x25
+ 1716 0259 62010000 		.4byte	.LLST10
+ 1717 025d 09       		.uleb128 0x9
+ 1718 025e 58030000 		.4byte	.LASF30
+ 1719 0262 01       		.byte	0x1
+ 1720 0263 80       		.byte	0x80
+ 1721 0264 25000000 		.4byte	0x25
+ 1722 0268 85010000 		.4byte	.LLST11
+ 1723 026c 00       		.byte	0
+ 1724 026d 07       		.uleb128 0x7
+ 1725 026e 6C010000 		.4byte	.LASF32
+ 1726 0272 01       		.byte	0x1
+ 1727 0273 8A       		.byte	0x8a
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 39
+
+
+ 1728 0274 00000000 		.4byte	.LFB41
+ 1729 0278 60010000 		.4byte	.LFE41-.LFB41
+ 1730 027c 01       		.uleb128 0x1
+ 1731 027d 9C       		.byte	0x9c
+ 1732 027e 16030000 		.4byte	0x316
+ 1733 0282 09       		.uleb128 0x9
+ 1734 0283 4C050000 		.4byte	.LASF33
+ 1735 0287 01       		.byte	0x1
+ 1736 0288 8C       		.byte	0x8c
+ 1737 0289 25000000 		.4byte	0x25
+ 1738 028d AE010000 		.4byte	.LLST12
+ 1739 0291 09       		.uleb128 0x9
+ 1740 0292 B6010000 		.4byte	.LASF23
+ 1741 0296 01       		.byte	0x1
+ 1742 0297 93       		.byte	0x93
+ 1743 0298 9E000000 		.4byte	0x9e
+ 1744 029c CC010000 		.4byte	.LLST13
+ 1745 02a0 09       		.uleb128 0x9
+ 1746 02a1 D7040000 		.4byte	.LASF34
+ 1747 02a5 01       		.byte	0x1
+ 1748 02a6 94       		.byte	0x94
+ 1749 02a7 9E000000 		.4byte	0x9e
+ 1750 02ab DF010000 		.4byte	.LLST14
+ 1751 02af 09       		.uleb128 0x9
+ 1752 02b0 2E020000 		.4byte	.LASF35
+ 1753 02b4 01       		.byte	0x1
+ 1754 02b5 95       		.byte	0x95
+ 1755 02b6 25000000 		.4byte	0x25
+ 1756 02ba F2010000 		.4byte	.LLST15
+ 1757 02be 09       		.uleb128 0x9
+ 1758 02bf 40050000 		.4byte	.LASF36
+ 1759 02c3 01       		.byte	0x1
+ 1760 02c4 97       		.byte	0x97
+ 1761 02c5 25000000 		.4byte	0x25
+ 1762 02c9 10020000 		.4byte	.LLST16
+ 1763 02cd 09       		.uleb128 0x9
+ 1764 02ce A8030000 		.4byte	.LASF37
+ 1765 02d2 01       		.byte	0x1
+ 1766 02d3 B5       		.byte	0xb5
+ 1767 02d4 25000000 		.4byte	0x25
+ 1768 02d8 33020000 		.4byte	.LLST17
+ 1769 02dc 09       		.uleb128 0x9
+ 1770 02dd 40010000 		.4byte	.LASF38
+ 1771 02e1 01       		.byte	0x1
+ 1772 02e2 BC       		.byte	0xbc
+ 1773 02e3 9E000000 		.4byte	0x9e
+ 1774 02e7 51020000 		.4byte	.LLST18
+ 1775 02eb 09       		.uleb128 0x9
+ 1776 02ec D6000000 		.4byte	.LASF39
+ 1777 02f0 01       		.byte	0x1
+ 1778 02f1 BD       		.byte	0xbd
+ 1779 02f2 9E000000 		.4byte	0x9e
+ 1780 02f6 6F020000 		.4byte	.LLST19
+ 1781 02fa 0E       		.uleb128 0xe
+ 1782 02fb 3E000000 		.4byte	.LVL55
+ 1783 02ff 0A090000 		.4byte	0x90a
+ 1784 0303 0E       		.uleb128 0xe
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 40
+
+
+ 1785 0304 46000000 		.4byte	.LVL57
+ 1786 0308 16090000 		.4byte	0x916
+ 1787 030c 0E       		.uleb128 0xe
+ 1788 030d 28010000 		.4byte	.LVL87
+ 1789 0311 22090000 		.4byte	0x922
+ 1790 0315 00       		.byte	0
+ 1791 0316 07       		.uleb128 0x7
+ 1792 0317 98010000 		.4byte	.LASF40
+ 1793 031b 01       		.byte	0x1
+ 1794 031c C4       		.byte	0xc4
+ 1795 031d 00000000 		.4byte	.LFB42
+ 1796 0321 A0000000 		.4byte	.LFE42-.LFB42
+ 1797 0325 01       		.uleb128 0x1
+ 1798 0326 9C       		.byte	0x9c
+ 1799 0327 DE030000 		.4byte	0x3de
+ 1800 032b 13       		.uleb128 0x13
+ 1801 032c 72706D00 		.ascii	"rpm\000"
+ 1802 0330 01       		.byte	0x1
+ 1803 0331 C4       		.byte	0xc4
+ 1804 0332 25000000 		.4byte	0x25
+ 1805 0336 82020000 		.4byte	.LLST20
+ 1806 033a 09       		.uleb128 0x9
+ 1807 033b 58030000 		.4byte	.LASF30
+ 1808 033f 01       		.byte	0x1
+ 1809 0340 D0       		.byte	0xd0
+ 1810 0341 25000000 		.4byte	0x25
+ 1811 0345 B0020000 		.4byte	.LLST21
+ 1812 0349 09       		.uleb128 0x9
+ 1813 034a B6010000 		.4byte	.LASF23
+ 1814 034e 01       		.byte	0x1
+ 1815 034f D1       		.byte	0xd1
+ 1816 0350 9E000000 		.4byte	0x9e
+ 1817 0354 CE020000 		.4byte	.LLST22
+ 1818 0358 09       		.uleb128 0x9
+ 1819 0359 7B000000 		.4byte	.LASF41
+ 1820 035d 01       		.byte	0x1
+ 1821 035e D2       		.byte	0xd2
+ 1822 035f 9E000000 		.4byte	0x9e
+ 1823 0363 E1020000 		.4byte	.LLST23
+ 1824 0367 09       		.uleb128 0x9
+ 1825 0368 D6000000 		.4byte	.LASF39
+ 1826 036c 01       		.byte	0x1
+ 1827 036d D5       		.byte	0xd5
+ 1828 036e 9E000000 		.4byte	0x9e
+ 1829 0372 FF020000 		.4byte	.LLST24
+ 1830 0376 0A       		.uleb128 0xa
+ 1831 0377 0A000000 		.4byte	.LBB6
+ 1832 037b 16000000 		.4byte	.LBE6-.LBB6
+ 1833 037f 91030000 		.4byte	0x391
+ 1834 0383 0C       		.uleb128 0xc
+ 1835 0384 6900     		.ascii	"i\000"
+ 1836 0386 01       		.byte	0x1
+ 1837 0387 C9       		.byte	0xc9
+ 1838 0388 93000000 		.4byte	0x93
+ 1839 038c 1D030000 		.4byte	.LLST25
+ 1840 0390 00       		.byte	0
+ 1841 0391 17       		.uleb128 0x17
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 41
+
+
+ 1842 0392 30000000 		.4byte	.LVL96
+ 1843 0396 35020000 		.4byte	0x235
+ 1844 039a A6030000 		.4byte	0x3a6
+ 1845 039e 10       		.uleb128 0x10
+ 1846 039f 01       		.uleb128 0x1
+ 1847 03a0 50       		.byte	0x50
+ 1848 03a1 03       		.uleb128 0x3
+ 1849 03a2 F5       		.byte	0xf5
+ 1850 03a3 04       		.uleb128 0x4
+ 1851 03a4 25       		.uleb128 0x25
+ 1852 03a5 00       		.byte	0
+ 1853 03a6 0E       		.uleb128 0xe
+ 1854 03a7 36000000 		.4byte	.LVL98
+ 1855 03ab 0A090000 		.4byte	0x90a
+ 1856 03af 17       		.uleb128 0x17
+ 1857 03b0 70000000 		.4byte	.LVL110
+ 1858 03b4 22090000 		.4byte	0x922
+ 1859 03b8 C3030000 		.4byte	0x3c3
+ 1860 03bc 10       		.uleb128 0x10
+ 1861 03bd 01       		.uleb128 0x1
+ 1862 03be 50       		.byte	0x50
+ 1863 03bf 02       		.uleb128 0x2
+ 1864 03c0 75       		.byte	0x75
+ 1865 03c1 00       		.sleb128 0
+ 1866 03c2 00       		.byte	0
+ 1867 03c3 0F       		.uleb128 0xf
+ 1868 03c4 8E000000 		.4byte	.LVL114
+ 1869 03c8 2E090000 		.4byte	0x92e
+ 1870 03cc 10       		.uleb128 0x10
+ 1871 03cd 01       		.uleb128 0x1
+ 1872 03ce 50       		.byte	0x50
+ 1873 03cf 05       		.uleb128 0x5
+ 1874 03d0 03       		.byte	0x3
+ 1875 03d1 00000000 		.4byte	.LC6
+ 1876 03d5 10       		.uleb128 0x10
+ 1877 03d6 02       		.uleb128 0x2
+ 1878 03d7 7D       		.byte	0x7d
+ 1879 03d8 00       		.sleb128 0
+ 1880 03d9 02       		.uleb128 0x2
+ 1881 03da 75       		.byte	0x75
+ 1882 03db 00       		.sleb128 0
+ 1883 03dc 00       		.byte	0
+ 1884 03dd 00       		.byte	0
+ 1885 03de 15       		.uleb128 0x15
+ 1886 03df FB030000 		.4byte	.LASF43
+ 1887 03e3 01       		.byte	0x1
+ 1888 03e4 DE       		.byte	0xde
+ 1889 03e5 00000000 		.4byte	.LFB43
+ 1890 03e9 78010000 		.4byte	.LFE43-.LFB43
+ 1891 03ed 01       		.uleb128 0x1
+ 1892 03ee 9C       		.byte	0x9c
+ 1893 03ef FB050000 		.4byte	0x5fb
+ 1894 03f3 0E       		.uleb128 0xe
+ 1895 03f4 06000000 		.4byte	.LVL117
+ 1896 03f8 39090000 		.4byte	0x939
+ 1897 03fc 17       		.uleb128 0x17
+ 1898 03fd 32000000 		.4byte	.LVL118
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 42
+
+
+ 1899 0401 2E090000 		.4byte	0x92e
+ 1900 0405 13040000 		.4byte	0x413
+ 1901 0409 10       		.uleb128 0x10
+ 1902 040a 01       		.uleb128 0x1
+ 1903 040b 50       		.byte	0x50
+ 1904 040c 05       		.uleb128 0x5
+ 1905 040d 03       		.byte	0x3
+ 1906 040e 44000000 		.4byte	.LC9
+ 1907 0412 00       		.byte	0
+ 1908 0413 17       		.uleb128 0x17
+ 1909 0414 5A000000 		.4byte	.LVL119
+ 1910 0418 44090000 		.4byte	0x944
+ 1911 041c 2A040000 		.4byte	0x42a
+ 1912 0420 10       		.uleb128 0x10
+ 1913 0421 01       		.uleb128 0x1
+ 1914 0422 50       		.byte	0x50
+ 1915 0423 05       		.uleb128 0x5
+ 1916 0424 03       		.byte	0x3
+ 1917 0425 64000000 		.4byte	.LC11
+ 1918 0429 00       		.byte	0
+ 1919 042a 17       		.uleb128 0x17
+ 1920 042b 82000000 		.4byte	.LVL120
+ 1921 042f 2E090000 		.4byte	0x92e
+ 1922 0433 41040000 		.4byte	0x441
+ 1923 0437 10       		.uleb128 0x10
+ 1924 0438 01       		.uleb128 0x1
+ 1925 0439 50       		.byte	0x50
+ 1926 043a 05       		.uleb128 0x5
+ 1927 043b 03       		.byte	0x3
+ 1928 043c 78000000 		.4byte	.LC13
+ 1929 0440 00       		.byte	0
+ 1930 0441 17       		.uleb128 0x17
+ 1931 0442 98000000 		.4byte	.LVL121
+ 1932 0446 53090000 		.4byte	0x953
+ 1933 044a 54040000 		.4byte	0x454
+ 1934 044e 10       		.uleb128 0x10
+ 1935 044f 01       		.uleb128 0x1
+ 1936 0450 50       		.byte	0x50
+ 1937 0451 01       		.uleb128 0x1
+ 1938 0452 31       		.byte	0x31
+ 1939 0453 00       		.byte	0
+ 1940 0454 17       		.uleb128 0x17
+ 1941 0455 9E000000 		.4byte	.LVL122
+ 1942 0459 5E090000 		.4byte	0x95e
+ 1943 045d 67040000 		.4byte	0x467
+ 1944 0461 10       		.uleb128 0x10
+ 1945 0462 01       		.uleb128 0x1
+ 1946 0463 50       		.byte	0x50
+ 1947 0464 01       		.uleb128 0x1
+ 1948 0465 31       		.byte	0x31
+ 1949 0466 00       		.byte	0
+ 1950 0467 17       		.uleb128 0x17
+ 1951 0468 A4000000 		.4byte	.LVL123
+ 1952 046c 69090000 		.4byte	0x969
+ 1953 0470 7A040000 		.4byte	0x47a
+ 1954 0474 10       		.uleb128 0x10
+ 1955 0475 01       		.uleb128 0x1
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 43
+
+
+ 1956 0476 50       		.byte	0x50
+ 1957 0477 01       		.uleb128 0x1
+ 1958 0478 31       		.byte	0x31
+ 1959 0479 00       		.byte	0
+ 1960 047a 0E       		.uleb128 0xe
+ 1961 047b AA000000 		.4byte	.LVL124
+ 1962 047f 16030000 		.4byte	0x316
+ 1963 0483 17       		.uleb128 0x17
+ 1964 0484 B0000000 		.4byte	.LVL125
+ 1965 0488 44090000 		.4byte	0x944
+ 1966 048c 9A040000 		.4byte	0x49a
+ 1967 0490 10       		.uleb128 0x10
+ 1968 0491 01       		.uleb128 0x1
+ 1969 0492 50       		.byte	0x50
+ 1970 0493 05       		.uleb128 0x5
+ 1971 0494 03       		.byte	0x3
+ 1972 0495 94000000 		.4byte	.LC16
+ 1973 0499 00       		.byte	0
+ 1974 049a 17       		.uleb128 0x17
+ 1975 049b B8000000 		.4byte	.LVL126
+ 1976 049f 53090000 		.4byte	0x953
+ 1977 04a3 AD040000 		.4byte	0x4ad
+ 1978 04a7 10       		.uleb128 0x10
+ 1979 04a8 01       		.uleb128 0x1
+ 1980 04a9 50       		.byte	0x50
+ 1981 04aa 01       		.uleb128 0x1
+ 1982 04ab 30       		.byte	0x30
+ 1983 04ac 00       		.byte	0
+ 1984 04ad 17       		.uleb128 0x17
+ 1985 04ae BE000000 		.4byte	.LVL127
+ 1986 04b2 5E090000 		.4byte	0x95e
+ 1987 04b6 C0040000 		.4byte	0x4c0
+ 1988 04ba 10       		.uleb128 0x10
+ 1989 04bb 01       		.uleb128 0x1
+ 1990 04bc 50       		.byte	0x50
+ 1991 04bd 01       		.uleb128 0x1
+ 1992 04be 31       		.byte	0x31
+ 1993 04bf 00       		.byte	0
+ 1994 04c0 17       		.uleb128 0x17
+ 1995 04c1 C4000000 		.4byte	.LVL128
+ 1996 04c5 69090000 		.4byte	0x969
+ 1997 04c9 D3040000 		.4byte	0x4d3
+ 1998 04cd 10       		.uleb128 0x10
+ 1999 04ce 01       		.uleb128 0x1
+ 2000 04cf 50       		.byte	0x50
+ 2001 04d0 01       		.uleb128 0x1
+ 2002 04d1 31       		.byte	0x31
+ 2003 04d2 00       		.byte	0
+ 2004 04d3 0E       		.uleb128 0xe
+ 2005 04d4 CA000000 		.4byte	.LVL129
+ 2006 04d8 16030000 		.4byte	0x316
+ 2007 04dc 17       		.uleb128 0x17
+ 2008 04dd D0000000 		.4byte	.LVL130
+ 2009 04e1 44090000 		.4byte	0x944
+ 2010 04e5 F3040000 		.4byte	0x4f3
+ 2011 04e9 10       		.uleb128 0x10
+ 2012 04ea 01       		.uleb128 0x1
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 44
+
+
+ 2013 04eb 50       		.byte	0x50
+ 2014 04ec 05       		.uleb128 0x5
+ 2015 04ed 03       		.byte	0x3
+ 2016 04ee A0000000 		.4byte	.LC18
+ 2017 04f2 00       		.byte	0
+ 2018 04f3 17       		.uleb128 0x17
+ 2019 04f4 D8000000 		.4byte	.LVL131
+ 2020 04f8 53090000 		.4byte	0x953
+ 2021 04fc 06050000 		.4byte	0x506
+ 2022 0500 10       		.uleb128 0x10
+ 2023 0501 01       		.uleb128 0x1
+ 2024 0502 50       		.byte	0x50
+ 2025 0503 01       		.uleb128 0x1
+ 2026 0504 31       		.byte	0x31
+ 2027 0505 00       		.byte	0
+ 2028 0506 17       		.uleb128 0x17
+ 2029 0507 DE000000 		.4byte	.LVL132
+ 2030 050b 5E090000 		.4byte	0x95e
+ 2031 050f 19050000 		.4byte	0x519
+ 2032 0513 10       		.uleb128 0x10
+ 2033 0514 01       		.uleb128 0x1
+ 2034 0515 50       		.byte	0x50
+ 2035 0516 01       		.uleb128 0x1
+ 2036 0517 30       		.byte	0x30
+ 2037 0518 00       		.byte	0
+ 2038 0519 17       		.uleb128 0x17
+ 2039 051a E4000000 		.4byte	.LVL133
+ 2040 051e 69090000 		.4byte	0x969
+ 2041 0522 2C050000 		.4byte	0x52c
+ 2042 0526 10       		.uleb128 0x10
+ 2043 0527 01       		.uleb128 0x1
+ 2044 0528 50       		.byte	0x50
+ 2045 0529 01       		.uleb128 0x1
+ 2046 052a 31       		.byte	0x31
+ 2047 052b 00       		.byte	0
+ 2048 052c 0E       		.uleb128 0xe
+ 2049 052d EA000000 		.4byte	.LVL134
+ 2050 0531 16030000 		.4byte	0x316
+ 2051 0535 17       		.uleb128 0x17
+ 2052 0536 F0000000 		.4byte	.LVL135
+ 2053 053a 44090000 		.4byte	0x944
+ 2054 053e 4C050000 		.4byte	0x54c
+ 2055 0542 10       		.uleb128 0x10
+ 2056 0543 01       		.uleb128 0x1
+ 2057 0544 50       		.byte	0x50
+ 2058 0545 05       		.uleb128 0x5
+ 2059 0546 03       		.byte	0x3
+ 2060 0547 AC000000 		.4byte	.LC20
+ 2061 054b 00       		.byte	0
+ 2062 054c 17       		.uleb128 0x17
+ 2063 054d F8000000 		.4byte	.LVL136
+ 2064 0551 53090000 		.4byte	0x953
+ 2065 0555 5F050000 		.4byte	0x55f
+ 2066 0559 10       		.uleb128 0x10
+ 2067 055a 01       		.uleb128 0x1
+ 2068 055b 50       		.byte	0x50
+ 2069 055c 01       		.uleb128 0x1
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 45
+
+
+ 2070 055d 31       		.byte	0x31
+ 2071 055e 00       		.byte	0
+ 2072 055f 17       		.uleb128 0x17
+ 2073 0560 FE000000 		.4byte	.LVL137
+ 2074 0564 5E090000 		.4byte	0x95e
+ 2075 0568 72050000 		.4byte	0x572
+ 2076 056c 10       		.uleb128 0x10
+ 2077 056d 01       		.uleb128 0x1
+ 2078 056e 50       		.byte	0x50
+ 2079 056f 01       		.uleb128 0x1
+ 2080 0570 31       		.byte	0x31
+ 2081 0571 00       		.byte	0
+ 2082 0572 17       		.uleb128 0x17
+ 2083 0573 04010000 		.4byte	.LVL138
+ 2084 0577 69090000 		.4byte	0x969
+ 2085 057b 85050000 		.4byte	0x585
+ 2086 057f 10       		.uleb128 0x10
+ 2087 0580 01       		.uleb128 0x1
+ 2088 0581 50       		.byte	0x50
+ 2089 0582 01       		.uleb128 0x1
+ 2090 0583 30       		.byte	0x30
+ 2091 0584 00       		.byte	0
+ 2092 0585 0E       		.uleb128 0xe
+ 2093 0586 0A010000 		.4byte	.LVL139
+ 2094 058a 16030000 		.4byte	0x316
+ 2095 058e 17       		.uleb128 0x17
+ 2096 058f 10010000 		.4byte	.LVL140
+ 2097 0593 44090000 		.4byte	0x944
+ 2098 0597 A5050000 		.4byte	0x5a5
+ 2099 059b 10       		.uleb128 0x10
+ 2100 059c 01       		.uleb128 0x1
+ 2101 059d 50       		.byte	0x50
+ 2102 059e 05       		.uleb128 0x5
+ 2103 059f 03       		.byte	0x3
+ 2104 05a0 B8000000 		.4byte	.LC22
+ 2105 05a4 00       		.byte	0
+ 2106 05a5 17       		.uleb128 0x17
+ 2107 05a6 18010000 		.4byte	.LVL141
+ 2108 05aa 53090000 		.4byte	0x953
+ 2109 05ae B8050000 		.4byte	0x5b8
+ 2110 05b2 10       		.uleb128 0x10
+ 2111 05b3 01       		.uleb128 0x1
+ 2112 05b4 50       		.byte	0x50
+ 2113 05b5 01       		.uleb128 0x1
+ 2114 05b6 30       		.byte	0x30
+ 2115 05b7 00       		.byte	0
+ 2116 05b8 17       		.uleb128 0x17
+ 2117 05b9 1E010000 		.4byte	.LVL142
+ 2118 05bd 5E090000 		.4byte	0x95e
+ 2119 05c1 CB050000 		.4byte	0x5cb
+ 2120 05c5 10       		.uleb128 0x10
+ 2121 05c6 01       		.uleb128 0x1
+ 2122 05c7 50       		.byte	0x50
+ 2123 05c8 01       		.uleb128 0x1
+ 2124 05c9 30       		.byte	0x30
+ 2125 05ca 00       		.byte	0
+ 2126 05cb 17       		.uleb128 0x17
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 46
+
+
+ 2127 05cc 24010000 		.4byte	.LVL143
+ 2128 05d0 69090000 		.4byte	0x969
+ 2129 05d4 DE050000 		.4byte	0x5de
+ 2130 05d8 10       		.uleb128 0x10
+ 2131 05d9 01       		.uleb128 0x1
+ 2132 05da 50       		.byte	0x50
+ 2133 05db 01       		.uleb128 0x1
+ 2134 05dc 30       		.byte	0x30
+ 2135 05dd 00       		.byte	0
+ 2136 05de 0E       		.uleb128 0xe
+ 2137 05df 2A010000 		.4byte	.LVL144
+ 2138 05e3 16030000 		.4byte	0x316
+ 2139 05e7 0F       		.uleb128 0xf
+ 2140 05e8 30010000 		.4byte	.LVL145
+ 2141 05ec 44090000 		.4byte	0x944
+ 2142 05f0 10       		.uleb128 0x10
+ 2143 05f1 01       		.uleb128 0x1
+ 2144 05f2 50       		.byte	0x50
+ 2145 05f3 05       		.uleb128 0x5
+ 2146 05f4 03       		.byte	0x3
+ 2147 05f5 C4000000 		.4byte	.LC24
+ 2148 05f9 00       		.byte	0
+ 2149 05fa 00       		.byte	0
+ 2150 05fb 18       		.uleb128 0x18
+ 2151 05fc 8E000000 		.4byte	.LASF83
+ 2152 0600 01       		.byte	0x1
+ 2153 0601 2601     		.2byte	0x126
+ 2154 0603 85000000 		.4byte	0x85
+ 2155 0607 00000000 		.4byte	.LFB44
+ 2156 060b 44010000 		.4byte	.LFE44-.LFB44
+ 2157 060f 01       		.uleb128 0x1
+ 2158 0610 9C       		.byte	0x9c
+ 2159 0611 E3070000 		.4byte	0x7e3
+ 2160 0615 19       		.uleb128 0x19
+ 2161 0616 6900     		.ascii	"i\000"
+ 2162 0618 01       		.byte	0x1
+ 2163 0619 2D01     		.2byte	0x12d
+ 2164 061b 3E000000 		.4byte	0x3e
+ 2165 061f 47030000 		.4byte	.LLST26
+ 2166 0623 0A       		.uleb128 0xa
+ 2167 0624 80000000 		.4byte	.LBB7
+ 2168 0628 90000000 		.4byte	.LBE7-.LBB7
+ 2169 062c B0060000 		.4byte	0x6b0
+ 2170 0630 1A       		.uleb128 0x1a
+ 2171 0631 D7040000 		.4byte	.LASF34
+ 2172 0635 01       		.byte	0x1
+ 2173 0636 5701     		.2byte	0x157
+ 2174 0638 9E000000 		.4byte	0x9e
+ 2175 063c 71030000 		.4byte	.LLST27
+ 2176 0640 1A       		.uleb128 0x1a
+ 2177 0641 B6010000 		.4byte	.LASF23
+ 2178 0645 01       		.byte	0x1
+ 2179 0646 5801     		.2byte	0x158
+ 2180 0648 9E000000 		.4byte	0x9e
+ 2181 064c 84030000 		.4byte	.LLST28
+ 2182 0650 1A       		.uleb128 0x1a
+ 2183 0651 5A050000 		.4byte	.LASF44
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 47
+
+
+ 2184 0655 01       		.byte	0x1
+ 2185 0656 5901     		.2byte	0x159
+ 2186 0658 25000000 		.4byte	0x25
+ 2187 065c 97030000 		.4byte	.LLST29
+ 2188 0660 1A       		.uleb128 0x1a
+ 2189 0661 4C050000 		.4byte	.LASF33
+ 2190 0665 01       		.byte	0x1
+ 2191 0666 5A01     		.2byte	0x15a
+ 2192 0668 85000000 		.4byte	0x85
+ 2193 066c B6030000 		.4byte	.LLST30
+ 2194 0670 0E       		.uleb128 0xe
+ 2195 0671 84000000 		.4byte	.LVL166
+ 2196 0675 16090000 		.4byte	0x916
+ 2197 0679 0E       		.uleb128 0xe
+ 2198 067a 8A000000 		.4byte	.LVL168
+ 2199 067e 0A090000 		.4byte	0x90a
+ 2200 0682 0F       		.uleb128 0xf
+ 2201 0683 0A010000 		.4byte	.LVL189
+ 2202 0687 2E090000 		.4byte	0x92e
+ 2203 068b 10       		.uleb128 0x10
+ 2204 068c 01       		.uleb128 0x1
+ 2205 068d 50       		.byte	0x50
+ 2206 068e 05       		.uleb128 0x5
+ 2207 068f 03       		.byte	0x3
+ 2208 0690 34010000 		.4byte	.LC34
+ 2209 0694 10       		.uleb128 0x10
+ 2210 0695 01       		.uleb128 0x1
+ 2211 0696 51       		.byte	0x51
+ 2212 0697 02       		.uleb128 0x2
+ 2213 0698 75       		.byte	0x75
+ 2214 0699 00       		.sleb128 0
+ 2215 069a 10       		.uleb128 0x10
+ 2216 069b 01       		.uleb128 0x1
+ 2217 069c 52       		.byte	0x52
+ 2218 069d 03       		.uleb128 0x3
+ 2219 069e 91       		.byte	0x91
+ 2220 069f 64       		.sleb128 -28
+ 2221 06a0 06       		.byte	0x6
+ 2222 06a1 10       		.uleb128 0x10
+ 2223 06a2 01       		.uleb128 0x1
+ 2224 06a3 53       		.byte	0x53
+ 2225 06a4 02       		.uleb128 0x2
+ 2226 06a5 76       		.byte	0x76
+ 2227 06a6 00       		.sleb128 0
+ 2228 06a7 10       		.uleb128 0x10
+ 2229 06a8 02       		.uleb128 0x2
+ 2230 06a9 7D       		.byte	0x7d
+ 2231 06aa 00       		.sleb128 0
+ 2232 06ab 02       		.uleb128 0x2
+ 2233 06ac 77       		.byte	0x77
+ 2234 06ad 00       		.sleb128 0
+ 2235 06ae 00       		.byte	0
+ 2236 06af 00       		.byte	0
+ 2237 06b0 0E       		.uleb128 0xe
+ 2238 06b1 0A000000 		.4byte	.LVL146
+ 2239 06b5 74090000 		.4byte	0x974
+ 2240 06b9 17       		.uleb128 0x17
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 48
+
+
+ 2241 06ba 14000000 		.4byte	.LVL148
+ 2242 06be 80090000 		.4byte	0x980
+ 2243 06c2 CD060000 		.4byte	0x6cd
+ 2244 06c6 10       		.uleb128 0x10
+ 2245 06c7 01       		.uleb128 0x1
+ 2246 06c8 50       		.byte	0x50
+ 2247 06c9 02       		.uleb128 0x2
+ 2248 06ca 74       		.byte	0x74
+ 2249 06cb 00       		.sleb128 0
+ 2250 06cc 00       		.byte	0
+ 2251 06cd 17       		.uleb128 0x17
+ 2252 06ce 20000000 		.4byte	.LVL149
+ 2253 06d2 8C090000 		.4byte	0x98c
+ 2254 06d6 EA060000 		.4byte	0x6ea
+ 2255 06da 10       		.uleb128 0x10
+ 2256 06db 01       		.uleb128 0x1
+ 2257 06dc 50       		.byte	0x50
+ 2258 06dd 02       		.uleb128 0x2
+ 2259 06de 74       		.byte	0x74
+ 2260 06df 00       		.sleb128 0
+ 2261 06e0 10       		.uleb128 0x10
+ 2262 06e1 01       		.uleb128 0x1
+ 2263 06e2 51       		.byte	0x51
+ 2264 06e3 05       		.uleb128 0x5
+ 2265 06e4 03       		.byte	0x3
+ 2266 06e5 00000000 		.4byte	SysTickISRCallback
+ 2267 06e9 00       		.byte	0
+ 2268 06ea 0E       		.uleb128 0xe
+ 2269 06eb 2E000000 		.4byte	.LVL152
+ 2270 06ef 98090000 		.4byte	0x998
+ 2271 06f3 17       		.uleb128 0x17
+ 2272 06f4 34000000 		.4byte	.LVL153
+ 2273 06f8 A4090000 		.4byte	0x9a4
+ 2274 06fc 08070000 		.4byte	0x708
+ 2275 0700 10       		.uleb128 0x10
+ 2276 0701 01       		.uleb128 0x1
+ 2277 0702 50       		.byte	0x50
+ 2278 0703 03       		.uleb128 0x3
+ 2279 0704 0A       		.byte	0xa
+ 2280 0705 E703     		.2byte	0x3e7
+ 2281 0707 00       		.byte	0
+ 2282 0708 0E       		.uleb128 0xe
+ 2283 0709 38000000 		.4byte	.LVL154
+ 2284 070d B0090000 		.4byte	0x9b0
+ 2285 0711 17       		.uleb128 0x17
+ 2286 0712 3E000000 		.4byte	.LVL155
+ 2287 0716 BC090000 		.4byte	0x9bc
+ 2288 071a 28070000 		.4byte	0x728
+ 2289 071e 10       		.uleb128 0x10
+ 2290 071f 01       		.uleb128 0x1
+ 2291 0720 50       		.byte	0x50
+ 2292 0721 05       		.uleb128 0x5
+ 2293 0722 03       		.byte	0x3
+ 2294 0723 00000000 		.4byte	TCPWM_Capture_ISR
+ 2295 0727 00       		.byte	0
+ 2296 0728 0E       		.uleb128 0xe
+ 2297 0729 42000000 		.4byte	.LVL156
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 49
+
+
+ 2298 072d C7090000 		.4byte	0x9c7
+ 2299 0731 17       		.uleb128 0x17
+ 2300 0732 48000000 		.4byte	.LVL157
+ 2301 0736 D2090000 		.4byte	0x9d2
+ 2302 073a 45070000 		.4byte	0x745
+ 2303 073e 10       		.uleb128 0x10
+ 2304 073f 01       		.uleb128 0x1
+ 2305 0740 50       		.byte	0x50
+ 2306 0741 02       		.uleb128 0x2
+ 2307 0742 08       		.byte	0x8
+ 2308 0743 64       		.byte	0x64
+ 2309 0744 00       		.byte	0
+ 2310 0745 17       		.uleb128 0x17
+ 2311 0746 4E000000 		.4byte	.LVL158
+ 2312 074a 53090000 		.4byte	0x953
+ 2313 074e 58070000 		.4byte	0x758
+ 2314 0752 10       		.uleb128 0x10
+ 2315 0753 01       		.uleb128 0x1
+ 2316 0754 50       		.byte	0x50
+ 2317 0755 01       		.uleb128 0x1
+ 2318 0756 31       		.byte	0x31
+ 2319 0757 00       		.byte	0
+ 2320 0758 17       		.uleb128 0x17
+ 2321 0759 54000000 		.4byte	.LVL159
+ 2322 075d 5E090000 		.4byte	0x95e
+ 2323 0761 6B070000 		.4byte	0x76b
+ 2324 0765 10       		.uleb128 0x10
+ 2325 0766 01       		.uleb128 0x1
+ 2326 0767 50       		.byte	0x50
+ 2327 0768 01       		.uleb128 0x1
+ 2328 0769 31       		.byte	0x31
+ 2329 076a 00       		.byte	0
+ 2330 076b 17       		.uleb128 0x17
+ 2331 076c 5A000000 		.4byte	.LVL160
+ 2332 0770 69090000 		.4byte	0x969
+ 2333 0774 7E070000 		.4byte	0x77e
+ 2334 0778 10       		.uleb128 0x10
+ 2335 0779 01       		.uleb128 0x1
+ 2336 077a 50       		.byte	0x50
+ 2337 077b 01       		.uleb128 0x1
+ 2338 077c 31       		.byte	0x31
+ 2339 077d 00       		.byte	0
+ 2340 077e 17       		.uleb128 0x17
+ 2341 077f 60000000 		.4byte	.LVL161
+ 2342 0783 44090000 		.4byte	0x944
+ 2343 0787 95070000 		.4byte	0x795
+ 2344 078b 10       		.uleb128 0x10
+ 2345 078c 01       		.uleb128 0x1
+ 2346 078d 50       		.byte	0x50
+ 2347 078e 05       		.uleb128 0x5
+ 2348 078f 03       		.byte	0x3
+ 2349 0790 D0000000 		.4byte	.LC28
+ 2350 0794 00       		.byte	0
+ 2351 0795 17       		.uleb128 0x17
+ 2352 0796 66000000 		.4byte	.LVL162
+ 2353 079a 2E090000 		.4byte	0x92e
+ 2354 079e AC070000 		.4byte	0x7ac
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 50
+
+
+ 2355 07a2 10       		.uleb128 0x10
+ 2356 07a3 01       		.uleb128 0x1
+ 2357 07a4 50       		.byte	0x50
+ 2358 07a5 05       		.uleb128 0x5
+ 2359 07a6 03       		.byte	0x3
+ 2360 07a7 FC000000 		.4byte	.LC30
+ 2361 07ab 00       		.byte	0
+ 2362 07ac 0E       		.uleb128 0xe
+ 2363 07ad 6C000000 		.4byte	.LVL163
+ 2364 07b1 16030000 		.4byte	0x316
+ 2365 07b5 17       		.uleb128 0x17
+ 2366 07b6 74000000 		.4byte	.LVL164
+ 2367 07ba D2090000 		.4byte	0x9d2
+ 2368 07be CA070000 		.4byte	0x7ca
+ 2369 07c2 10       		.uleb128 0x10
+ 2370 07c3 01       		.uleb128 0x1
+ 2371 07c4 50       		.byte	0x50
+ 2372 07c5 03       		.uleb128 0x3
+ 2373 07c6 0A       		.byte	0xa
+ 2374 07c7 D007     		.2byte	0x7d0
+ 2375 07c9 00       		.byte	0
+ 2376 07ca 0E       		.uleb128 0xe
+ 2377 07cb 78000000 		.4byte	.LVL165
+ 2378 07cf DE030000 		.4byte	0x3de
+ 2379 07d3 0F       		.uleb128 0xf
+ 2380 07d4 16010000 		.4byte	.LVL191
+ 2381 07d8 D2090000 		.4byte	0x9d2
+ 2382 07dc 10       		.uleb128 0x10
+ 2383 07dd 01       		.uleb128 0x1
+ 2384 07de 50       		.byte	0x50
+ 2385 07df 01       		.uleb128 0x1
+ 2386 07e0 35       		.byte	0x35
+ 2387 07e1 00       		.byte	0
+ 2388 07e2 00       		.byte	0
+ 2389 07e3 1B       		.uleb128 0x1b
+ 2390 07e4 25000000 		.4byte	0x25
+ 2391 07e8 F3070000 		.4byte	0x7f3
+ 2392 07ec 1C       		.uleb128 0x1c
+ 2393 07ed D5000000 		.4byte	0xd5
+ 2394 07f1 13       		.byte	0x13
+ 2395 07f2 00       		.byte	0
+ 2396 07f3 08       		.uleb128 0x8
+ 2397 07f4 F8040000 		.4byte	.LASF45
+ 2398 07f8 01       		.byte	0x1
+ 2399 07f9 1E       		.byte	0x1e
+ 2400 07fa E3070000 		.4byte	0x7e3
+ 2401 07fe 05       		.uleb128 0x5
+ 2402 07ff 03       		.byte	0x3
+ 2403 0800 10000000 		.4byte	rpm_history
+ 2404 0804 08       		.uleb128 0x8
+ 2405 0805 16050000 		.4byte	.LASF46
+ 2406 0809 01       		.byte	0x1
+ 2407 080a 1F       		.byte	0x1f
+ 2408 080b 93000000 		.4byte	0x93
+ 2409 080f 05       		.uleb128 0x5
+ 2410 0810 03       		.byte	0x3
+ 2411 0811 0C000000 		.4byte	rpm_history_index
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 51
+
+
+ 2412 0815 08       		.uleb128 0x8
+ 2413 0816 22040000 		.4byte	.LASF47
+ 2414 081a 01       		.byte	0x1
+ 2415 081b 20       		.byte	0x20
+ 2416 081c 93000000 		.4byte	0x93
+ 2417 0820 05       		.uleb128 0x5
+ 2418 0821 03       		.byte	0x3
+ 2419 0822 60000000 		.4byte	rpm_history_valid_count
+ 2420 0826 1D       		.uleb128 0x1d
+ 2421 0827 CB040000 		.4byte	.LASF48
+ 2422 082b 01       		.byte	0x1
+ 2423 082c 18       		.byte	0x18
+ 2424 082d 37080000 		.4byte	0x837
+ 2425 0831 05       		.uleb128 0x5
+ 2426 0832 03       		.byte	0x3
+ 2427 0833 00000000 		.4byte	current_rpm
+ 2428 0837 1E       		.uleb128 0x1e
+ 2429 0838 25000000 		.4byte	0x25
+ 2430 083c 1D       		.uleb128 0x1d
+ 2431 083d A6010000 		.4byte	.LASF49
+ 2432 0841 01       		.byte	0x1
+ 2433 0842 19       		.byte	0x19
+ 2434 0843 37080000 		.4byte	0x837
+ 2435 0847 05       		.uleb128 0x5
+ 2436 0848 03       		.byte	0x3
+ 2437 0849 00000000 		.4byte	current_fg_freq
+ 2438 084d 1D       		.uleb128 0x1d
+ 2439 084e 83000000 		.4byte	.LASF50
+ 2440 0852 01       		.byte	0x1
+ 2441 0853 1A       		.byte	0x1a
+ 2442 0854 25000000 		.4byte	0x25
+ 2443 0858 05       		.uleb128 0x5
+ 2444 0859 03       		.byte	0x3
+ 2445 085a 00000000 		.4byte	target_rpm
+ 2446 085e 1D       		.uleb128 0x1d
+ 2447 085f 31000000 		.4byte	.LASF51
+ 2448 0863 01       		.byte	0x1
+ 2449 0864 23       		.byte	0x23
+ 2450 0865 A9000000 		.4byte	0xa9
+ 2451 0869 05       		.uleb128 0x5
+ 2452 086a 03       		.byte	0x3
+ 2453 086b 00000000 		.4byte	debug_period
+ 2454 086f 1D       		.uleb128 0x1d
+ 2455 0870 E2000000 		.4byte	.LASF52
+ 2456 0874 01       		.byte	0x1
+ 2457 0875 24       		.byte	0x24
+ 2458 0876 25000000 		.4byte	0x25
+ 2459 087a 05       		.uleb128 0x5
+ 2460 087b 03       		.byte	0x3
+ 2461 087c 00000000 		.4byte	debug_instant_rpm
+ 2462 0880 1D       		.uleb128 0x1d
+ 2463 0881 6A040000 		.4byte	.LASF53
+ 2464 0885 01       		.byte	0x1
+ 2465 0886 26       		.byte	0x26
+ 2466 0887 9E000000 		.4byte	0x9e
+ 2467 088b 05       		.uleb128 0x5
+ 2468 088c 03       		.byte	0x3
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 52
+
+
+ 2469 088d 00000000 		.4byte	Debug_Uart_Send_timer_reload
+ 2470 0891 1D       		.uleb128 0x1d
+ 2471 0892 13020000 		.4byte	.LASF54
+ 2472 0896 01       		.byte	0x1
+ 2473 0897 27       		.byte	0x27
+ 2474 0898 9E000000 		.4byte	0x9e
+ 2475 089c 05       		.uleb128 0x5
+ 2476 089d 03       		.byte	0x3
+ 2477 089e 00000000 		.4byte	Speed_Control_Timer_Reload
+ 2478 08a2 1D       		.uleb128 0x1d
+ 2479 08a3 70030000 		.4byte	.LASF55
+ 2480 08a7 01       		.byte	0x1
+ 2481 08a8 29       		.byte	0x29
+ 2482 08a9 9E000000 		.4byte	0x9e
+ 2483 08ad 05       		.uleb128 0x5
+ 2484 08ae 03       		.byte	0x3
+ 2485 08af 00000000 		.4byte	Speed_Button_Debounce_Timer_Reload
+ 2486 08b3 1D       		.uleb128 0x1d
+ 2487 08b4 5A010000 		.4byte	.LASF56
+ 2488 08b8 01       		.byte	0x1
+ 2489 08b9 2A       		.byte	0x2a
+ 2490 08ba 93000000 		.4byte	0x93
+ 2491 08be 05       		.uleb128 0x5
+ 2492 08bf 03       		.byte	0x3
+ 2493 08c0 00000000 		.4byte	speed_button_flag
+ 2494 08c4 1D       		.uleb128 0x1d
+ 2495 08c5 67000000 		.4byte	.LASF57
+ 2496 08c9 01       		.byte	0x1
+ 2497 08ca 2B       		.byte	0x2b
+ 2498 08cb 93000000 		.4byte	0x93
+ 2499 08cf 05       		.uleb128 0x5
+ 2500 08d0 03       		.byte	0x3
+ 2501 08d1 00000000 		.4byte	speed_button_toggle
+ 2502 08d5 1D       		.uleb128 0x1d
+ 2503 08d6 5D030000 		.4byte	.LASF58
+ 2504 08da 01       		.byte	0x1
+ 2505 08db 2D       		.byte	0x2d
+ 2506 08dc 93000000 		.4byte	0x93
+ 2507 08e0 05       		.uleb128 0x5
+ 2508 08e1 03       		.byte	0x3
+ 2509 08e2 00000000 		.4byte	speed_button_state
+ 2510 08e6 1F       		.uleb128 0x1f
+ 2511 08e7 04050000 		.4byte	.LASF59
+ 2512 08eb 04050000 		.4byte	.LASF59
+ 2513 08ef 05       		.byte	0x5
+ 2514 08f0 4D01     		.2byte	0x14d
+ 2515 08f2 1F       		.uleb128 0x1f
+ 2516 08f3 D2010000 		.4byte	.LASF60
+ 2517 08f7 D2010000 		.4byte	.LASF60
+ 2518 08fb 05       		.byte	0x5
+ 2519 08fc 4701     		.2byte	0x147
+ 2520 08fe 1F       		.uleb128 0x1f
+ 2521 08ff F5010000 		.4byte	.LASF61
+ 2522 0903 F5010000 		.4byte	.LASF61
+ 2523 0907 06       		.byte	0x6
+ 2524 0908 4403     		.2byte	0x344
+ 2525 090a 1F       		.uleb128 0x1f
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 53
+
+
+ 2526 090b AA000000 		.4byte	.LASF62
+ 2527 090f AA000000 		.4byte	.LASF62
+ 2528 0913 07       		.byte	0x7
+ 2529 0914 5101     		.2byte	0x151
+ 2530 0916 1F       		.uleb128 0x1f
+ 2531 0917 9A040000 		.4byte	.LASF63
+ 2532 091b 9A040000 		.4byte	.LASF63
+ 2533 091f 07       		.byte	0x7
+ 2534 0920 5601     		.2byte	0x156
+ 2535 0922 1F       		.uleb128 0x1f
+ 2536 0923 93000000 		.4byte	.LASF64
+ 2537 0927 93000000 		.4byte	.LASF64
+ 2538 092b 07       		.byte	0x7
+ 2539 092c 5501     		.2byte	0x155
+ 2540 092e 20       		.uleb128 0x20
+ 2541 092f A1030000 		.4byte	.LASF65
+ 2542 0933 A1030000 		.4byte	.LASF65
+ 2543 0937 08       		.byte	0x8
+ 2544 0938 BB       		.byte	0xbb
+ 2545 0939 20       		.uleb128 0x20
+ 2546 093a 01030000 		.4byte	.LASF66
+ 2547 093e 01030000 		.4byte	.LASF66
+ 2548 0942 09       		.byte	0x9
+ 2549 0943 32       		.byte	0x32
+ 2550 0944 21       		.uleb128 0x21
+ 2551 0945 47030000 		.4byte	.LASF84
+ 2552 0949 22000000 		.4byte	.LASF85
+ 2553 094d 10       		.byte	0x10
+ 2554 094e 00       		.byte	0
+ 2555 094f 47030000 		.4byte	.LASF84
+ 2556 0953 20       		.uleb128 0x20
+ 2557 0954 F4000000 		.4byte	.LASF67
+ 2558 0958 F4000000 		.4byte	.LASF67
+ 2559 095c 0A       		.byte	0xa
+ 2560 095d 33       		.byte	0x33
+ 2561 095e 20       		.uleb128 0x20
+ 2562 095f 87040000 		.4byte	.LASF68
+ 2563 0963 87040000 		.4byte	.LASF68
+ 2564 0967 0B       		.byte	0xb
+ 2565 0968 33       		.byte	0x33
+ 2566 0969 20       		.uleb128 0x20
+ 2567 096a 3E000000 		.4byte	.LASF69
+ 2568 096e 3E000000 		.4byte	.LASF69
+ 2569 0972 0C       		.byte	0xc
+ 2570 0973 33       		.byte	0x33
+ 2571 0974 1F       		.uleb128 0x1f
+ 2572 0975 31050000 		.4byte	.LASF70
+ 2573 0979 31050000 		.4byte	.LASF70
+ 2574 097d 0D       		.byte	0xd
+ 2575 097e 0A01     		.2byte	0x10a
+ 2576 0980 1F       		.uleb128 0x1f
+ 2577 0981 20030000 		.4byte	.LASF71
+ 2578 0985 20030000 		.4byte	.LASF71
+ 2579 0989 0D       		.byte	0xd
+ 2580 098a 1401     		.2byte	0x114
+ 2581 098c 1F       		.uleb128 0x1f
+ 2582 098d BD010000 		.4byte	.LASF72
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 54
+
+
+ 2583 0991 BD010000 		.4byte	.LASF72
+ 2584 0995 0D       		.byte	0xd
+ 2585 0996 1301     		.2byte	0x113
+ 2586 0998 1F       		.uleb128 0x1f
+ 2587 0999 BB040000 		.4byte	.LASF73
+ 2588 099d BB040000 		.4byte	.LASF73
+ 2589 09a1 07       		.byte	0x7
+ 2590 09a2 3201     		.2byte	0x132
+ 2591 09a4 1F       		.uleb128 0x1f
+ 2592 09a5 0C000000 		.4byte	.LASF74
+ 2593 09a9 0C000000 		.4byte	.LASF74
+ 2594 09ad 07       		.byte	0x7
+ 2595 09ae 5001     		.2byte	0x150
+ 2596 09b0 1F       		.uleb128 0x1f
+ 2597 09b1 83010000 		.4byte	.LASF75
+ 2598 09b5 83010000 		.4byte	.LASF75
+ 2599 09b9 05       		.byte	0x5
+ 2600 09ba 3201     		.2byte	0x132
+ 2601 09bc 20       		.uleb128 0x20
+ 2602 09bd 0E040000 		.4byte	.LASF76
+ 2603 09c1 0E040000 		.4byte	.LASF76
+ 2604 09c5 0E       		.byte	0xe
+ 2605 09c6 18       		.byte	0x18
+ 2606 09c7 20       		.uleb128 0x20
+ 2607 09c8 E7040000 		.4byte	.LASF77
+ 2608 09cc E7040000 		.4byte	.LASF77
+ 2609 09d0 0F       		.byte	0xf
+ 2610 09d1 72       		.byte	0x72
+ 2611 09d2 20       		.uleb128 0x20
+ 2612 09d3 52050000 		.4byte	.LASF78
+ 2613 09d7 52050000 		.4byte	.LASF78
+ 2614 09db 0D       		.byte	0xd
+ 2615 09dc EC       		.byte	0xec
+ 2616 09dd 00       		.byte	0
+ 2617              		.section	.debug_abbrev,"",%progbits
+ 2618              	.Ldebug_abbrev0:
+ 2619 0000 01       		.uleb128 0x1
+ 2620 0001 11       		.uleb128 0x11
+ 2621 0002 01       		.byte	0x1
+ 2622 0003 25       		.uleb128 0x25
+ 2623 0004 0E       		.uleb128 0xe
+ 2624 0005 13       		.uleb128 0x13
+ 2625 0006 0B       		.uleb128 0xb
+ 2626 0007 03       		.uleb128 0x3
+ 2627 0008 0E       		.uleb128 0xe
+ 2628 0009 1B       		.uleb128 0x1b
+ 2629 000a 0E       		.uleb128 0xe
+ 2630 000b 55       		.uleb128 0x55
+ 2631 000c 17       		.uleb128 0x17
+ 2632 000d 11       		.uleb128 0x11
+ 2633 000e 01       		.uleb128 0x1
+ 2634 000f 10       		.uleb128 0x10
+ 2635 0010 17       		.uleb128 0x17
+ 2636 0011 00       		.byte	0
+ 2637 0012 00       		.byte	0
+ 2638 0013 02       		.uleb128 0x2
+ 2639 0014 24       		.uleb128 0x24
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 55
+
+
+ 2640 0015 00       		.byte	0
+ 2641 0016 0B       		.uleb128 0xb
+ 2642 0017 0B       		.uleb128 0xb
+ 2643 0018 3E       		.uleb128 0x3e
+ 2644 0019 0B       		.uleb128 0xb
+ 2645 001a 03       		.uleb128 0x3
+ 2646 001b 0E       		.uleb128 0xe
+ 2647 001c 00       		.byte	0
+ 2648 001d 00       		.byte	0
+ 2649 001e 03       		.uleb128 0x3
+ 2650 001f 16       		.uleb128 0x16
+ 2651 0020 00       		.byte	0
+ 2652 0021 03       		.uleb128 0x3
+ 2653 0022 0E       		.uleb128 0xe
+ 2654 0023 3A       		.uleb128 0x3a
+ 2655 0024 0B       		.uleb128 0xb
+ 2656 0025 3B       		.uleb128 0x3b
+ 2657 0026 0B       		.uleb128 0xb
+ 2658 0027 49       		.uleb128 0x49
+ 2659 0028 13       		.uleb128 0x13
+ 2660 0029 00       		.byte	0
+ 2661 002a 00       		.byte	0
+ 2662 002b 04       		.uleb128 0x4
+ 2663 002c 24       		.uleb128 0x24
+ 2664 002d 00       		.byte	0
+ 2665 002e 0B       		.uleb128 0xb
+ 2666 002f 0B       		.uleb128 0xb
+ 2667 0030 3E       		.uleb128 0x3e
+ 2668 0031 0B       		.uleb128 0xb
+ 2669 0032 03       		.uleb128 0x3
+ 2670 0033 08       		.uleb128 0x8
+ 2671 0034 00       		.byte	0
+ 2672 0035 00       		.byte	0
+ 2673 0036 05       		.uleb128 0x5
+ 2674 0037 16       		.uleb128 0x16
+ 2675 0038 00       		.byte	0
+ 2676 0039 03       		.uleb128 0x3
+ 2677 003a 0E       		.uleb128 0xe
+ 2678 003b 3A       		.uleb128 0x3a
+ 2679 003c 0B       		.uleb128 0xb
+ 2680 003d 3B       		.uleb128 0x3b
+ 2681 003e 05       		.uleb128 0x5
+ 2682 003f 49       		.uleb128 0x49
+ 2683 0040 13       		.uleb128 0x13
+ 2684 0041 00       		.byte	0
+ 2685 0042 00       		.byte	0
+ 2686 0043 06       		.uleb128 0x6
+ 2687 0044 0F       		.uleb128 0xf
+ 2688 0045 00       		.byte	0
+ 2689 0046 0B       		.uleb128 0xb
+ 2690 0047 0B       		.uleb128 0xb
+ 2691 0048 49       		.uleb128 0x49
+ 2692 0049 13       		.uleb128 0x13
+ 2693 004a 00       		.byte	0
+ 2694 004b 00       		.byte	0
+ 2695 004c 07       		.uleb128 0x7
+ 2696 004d 2E       		.uleb128 0x2e
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 56
+
+
+ 2697 004e 01       		.byte	0x1
+ 2698 004f 3F       		.uleb128 0x3f
+ 2699 0050 19       		.uleb128 0x19
+ 2700 0051 03       		.uleb128 0x3
+ 2701 0052 0E       		.uleb128 0xe
+ 2702 0053 3A       		.uleb128 0x3a
+ 2703 0054 0B       		.uleb128 0xb
+ 2704 0055 3B       		.uleb128 0x3b
+ 2705 0056 0B       		.uleb128 0xb
+ 2706 0057 27       		.uleb128 0x27
+ 2707 0058 19       		.uleb128 0x19
+ 2708 0059 11       		.uleb128 0x11
+ 2709 005a 01       		.uleb128 0x1
+ 2710 005b 12       		.uleb128 0x12
+ 2711 005c 06       		.uleb128 0x6
+ 2712 005d 40       		.uleb128 0x40
+ 2713 005e 18       		.uleb128 0x18
+ 2714 005f 9642     		.uleb128 0x2116
+ 2715 0061 19       		.uleb128 0x19
+ 2716 0062 01       		.uleb128 0x1
+ 2717 0063 13       		.uleb128 0x13
+ 2718 0064 00       		.byte	0
+ 2719 0065 00       		.byte	0
+ 2720 0066 08       		.uleb128 0x8
+ 2721 0067 34       		.uleb128 0x34
+ 2722 0068 00       		.byte	0
+ 2723 0069 03       		.uleb128 0x3
+ 2724 006a 0E       		.uleb128 0xe
+ 2725 006b 3A       		.uleb128 0x3a
+ 2726 006c 0B       		.uleb128 0xb
+ 2727 006d 3B       		.uleb128 0x3b
+ 2728 006e 0B       		.uleb128 0xb
+ 2729 006f 49       		.uleb128 0x49
+ 2730 0070 13       		.uleb128 0x13
+ 2731 0071 02       		.uleb128 0x2
+ 2732 0072 18       		.uleb128 0x18
+ 2733 0073 00       		.byte	0
+ 2734 0074 00       		.byte	0
+ 2735 0075 09       		.uleb128 0x9
+ 2736 0076 34       		.uleb128 0x34
+ 2737 0077 00       		.byte	0
+ 2738 0078 03       		.uleb128 0x3
+ 2739 0079 0E       		.uleb128 0xe
+ 2740 007a 3A       		.uleb128 0x3a
+ 2741 007b 0B       		.uleb128 0xb
+ 2742 007c 3B       		.uleb128 0x3b
+ 2743 007d 0B       		.uleb128 0xb
+ 2744 007e 49       		.uleb128 0x49
+ 2745 007f 13       		.uleb128 0x13
+ 2746 0080 02       		.uleb128 0x2
+ 2747 0081 17       		.uleb128 0x17
+ 2748 0082 00       		.byte	0
+ 2749 0083 00       		.byte	0
+ 2750 0084 0A       		.uleb128 0xa
+ 2751 0085 0B       		.uleb128 0xb
+ 2752 0086 01       		.byte	0x1
+ 2753 0087 11       		.uleb128 0x11
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 57
+
+
+ 2754 0088 01       		.uleb128 0x1
+ 2755 0089 12       		.uleb128 0x12
+ 2756 008a 06       		.uleb128 0x6
+ 2757 008b 01       		.uleb128 0x1
+ 2758 008c 13       		.uleb128 0x13
+ 2759 008d 00       		.byte	0
+ 2760 008e 00       		.byte	0
+ 2761 008f 0B       		.uleb128 0xb
+ 2762 0090 0B       		.uleb128 0xb
+ 2763 0091 01       		.byte	0x1
+ 2764 0092 11       		.uleb128 0x11
+ 2765 0093 01       		.uleb128 0x1
+ 2766 0094 12       		.uleb128 0x12
+ 2767 0095 06       		.uleb128 0x6
+ 2768 0096 00       		.byte	0
+ 2769 0097 00       		.byte	0
+ 2770 0098 0C       		.uleb128 0xc
+ 2771 0099 34       		.uleb128 0x34
+ 2772 009a 00       		.byte	0
+ 2773 009b 03       		.uleb128 0x3
+ 2774 009c 08       		.uleb128 0x8
+ 2775 009d 3A       		.uleb128 0x3a
+ 2776 009e 0B       		.uleb128 0xb
+ 2777 009f 3B       		.uleb128 0x3b
+ 2778 00a0 0B       		.uleb128 0xb
+ 2779 00a1 49       		.uleb128 0x49
+ 2780 00a2 13       		.uleb128 0x13
+ 2781 00a3 02       		.uleb128 0x2
+ 2782 00a4 17       		.uleb128 0x17
+ 2783 00a5 00       		.byte	0
+ 2784 00a6 00       		.byte	0
+ 2785 00a7 0D       		.uleb128 0xd
+ 2786 00a8 0B       		.uleb128 0xb
+ 2787 00a9 01       		.byte	0x1
+ 2788 00aa 55       		.uleb128 0x55
+ 2789 00ab 17       		.uleb128 0x17
+ 2790 00ac 00       		.byte	0
+ 2791 00ad 00       		.byte	0
+ 2792 00ae 0E       		.uleb128 0xe
+ 2793 00af 898201   		.uleb128 0x4109
+ 2794 00b2 00       		.byte	0
+ 2795 00b3 11       		.uleb128 0x11
+ 2796 00b4 01       		.uleb128 0x1
+ 2797 00b5 31       		.uleb128 0x31
+ 2798 00b6 13       		.uleb128 0x13
+ 2799 00b7 00       		.byte	0
+ 2800 00b8 00       		.byte	0
+ 2801 00b9 0F       		.uleb128 0xf
+ 2802 00ba 898201   		.uleb128 0x4109
+ 2803 00bd 01       		.byte	0x1
+ 2804 00be 11       		.uleb128 0x11
+ 2805 00bf 01       		.uleb128 0x1
+ 2806 00c0 31       		.uleb128 0x31
+ 2807 00c1 13       		.uleb128 0x13
+ 2808 00c2 00       		.byte	0
+ 2809 00c3 00       		.byte	0
+ 2810 00c4 10       		.uleb128 0x10
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 58
+
+
+ 2811 00c5 8A8201   		.uleb128 0x410a
+ 2812 00c8 00       		.byte	0
+ 2813 00c9 02       		.uleb128 0x2
+ 2814 00ca 18       		.uleb128 0x18
+ 2815 00cb 9142     		.uleb128 0x2111
+ 2816 00cd 18       		.uleb128 0x18
+ 2817 00ce 00       		.byte	0
+ 2818 00cf 00       		.byte	0
+ 2819 00d0 11       		.uleb128 0x11
+ 2820 00d1 2E       		.uleb128 0x2e
+ 2821 00d2 01       		.byte	0x1
+ 2822 00d3 3F       		.uleb128 0x3f
+ 2823 00d4 19       		.uleb128 0x19
+ 2824 00d5 03       		.uleb128 0x3
+ 2825 00d6 0E       		.uleb128 0xe
+ 2826 00d7 3A       		.uleb128 0x3a
+ 2827 00d8 0B       		.uleb128 0xb
+ 2828 00d9 3B       		.uleb128 0x3b
+ 2829 00da 0B       		.uleb128 0xb
+ 2830 00db 27       		.uleb128 0x27
+ 2831 00dc 19       		.uleb128 0x19
+ 2832 00dd 49       		.uleb128 0x49
+ 2833 00de 13       		.uleb128 0x13
+ 2834 00df 11       		.uleb128 0x11
+ 2835 00e0 01       		.uleb128 0x1
+ 2836 00e1 12       		.uleb128 0x12
+ 2837 00e2 06       		.uleb128 0x6
+ 2838 00e3 40       		.uleb128 0x40
+ 2839 00e4 18       		.uleb128 0x18
+ 2840 00e5 9742     		.uleb128 0x2117
+ 2841 00e7 19       		.uleb128 0x19
+ 2842 00e8 01       		.uleb128 0x1
+ 2843 00e9 13       		.uleb128 0x13
+ 2844 00ea 00       		.byte	0
+ 2845 00eb 00       		.byte	0
+ 2846 00ec 12       		.uleb128 0x12
+ 2847 00ed 05       		.uleb128 0x5
+ 2848 00ee 00       		.byte	0
+ 2849 00ef 03       		.uleb128 0x3
+ 2850 00f0 0E       		.uleb128 0xe
+ 2851 00f1 3A       		.uleb128 0x3a
+ 2852 00f2 0B       		.uleb128 0xb
+ 2853 00f3 3B       		.uleb128 0x3b
+ 2854 00f4 0B       		.uleb128 0xb
+ 2855 00f5 49       		.uleb128 0x49
+ 2856 00f6 13       		.uleb128 0x13
+ 2857 00f7 02       		.uleb128 0x2
+ 2858 00f8 17       		.uleb128 0x17
+ 2859 00f9 00       		.byte	0
+ 2860 00fa 00       		.byte	0
+ 2861 00fb 13       		.uleb128 0x13
+ 2862 00fc 05       		.uleb128 0x5
+ 2863 00fd 00       		.byte	0
+ 2864 00fe 03       		.uleb128 0x3
+ 2865 00ff 08       		.uleb128 0x8
+ 2866 0100 3A       		.uleb128 0x3a
+ 2867 0101 0B       		.uleb128 0xb
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 59
+
+
+ 2868 0102 3B       		.uleb128 0x3b
+ 2869 0103 0B       		.uleb128 0xb
+ 2870 0104 49       		.uleb128 0x49
+ 2871 0105 13       		.uleb128 0x13
+ 2872 0106 02       		.uleb128 0x2
+ 2873 0107 17       		.uleb128 0x17
+ 2874 0108 00       		.byte	0
+ 2875 0109 00       		.byte	0
+ 2876 010a 14       		.uleb128 0x14
+ 2877 010b 2E       		.uleb128 0x2e
+ 2878 010c 00       		.byte	0
+ 2879 010d 3F       		.uleb128 0x3f
+ 2880 010e 19       		.uleb128 0x19
+ 2881 010f 03       		.uleb128 0x3
+ 2882 0110 0E       		.uleb128 0xe
+ 2883 0111 3A       		.uleb128 0x3a
+ 2884 0112 0B       		.uleb128 0xb
+ 2885 0113 3B       		.uleb128 0x3b
+ 2886 0114 0B       		.uleb128 0xb
+ 2887 0115 11       		.uleb128 0x11
+ 2888 0116 01       		.uleb128 0x1
+ 2889 0117 12       		.uleb128 0x12
+ 2890 0118 06       		.uleb128 0x6
+ 2891 0119 40       		.uleb128 0x40
+ 2892 011a 18       		.uleb128 0x18
+ 2893 011b 9742     		.uleb128 0x2117
+ 2894 011d 19       		.uleb128 0x19
+ 2895 011e 00       		.byte	0
+ 2896 011f 00       		.byte	0
+ 2897 0120 15       		.uleb128 0x15
+ 2898 0121 2E       		.uleb128 0x2e
+ 2899 0122 01       		.byte	0x1
+ 2900 0123 3F       		.uleb128 0x3f
+ 2901 0124 19       		.uleb128 0x19
+ 2902 0125 03       		.uleb128 0x3
+ 2903 0126 0E       		.uleb128 0xe
+ 2904 0127 3A       		.uleb128 0x3a
+ 2905 0128 0B       		.uleb128 0xb
+ 2906 0129 3B       		.uleb128 0x3b
+ 2907 012a 0B       		.uleb128 0xb
+ 2908 012b 11       		.uleb128 0x11
+ 2909 012c 01       		.uleb128 0x1
+ 2910 012d 12       		.uleb128 0x12
+ 2911 012e 06       		.uleb128 0x6
+ 2912 012f 40       		.uleb128 0x40
+ 2913 0130 18       		.uleb128 0x18
+ 2914 0131 9742     		.uleb128 0x2117
+ 2915 0133 19       		.uleb128 0x19
+ 2916 0134 01       		.uleb128 0x1
+ 2917 0135 13       		.uleb128 0x13
+ 2918 0136 00       		.byte	0
+ 2919 0137 00       		.byte	0
+ 2920 0138 16       		.uleb128 0x16
+ 2921 0139 2E       		.uleb128 0x2e
+ 2922 013a 01       		.byte	0x1
+ 2923 013b 3F       		.uleb128 0x3f
+ 2924 013c 19       		.uleb128 0x19
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 60
+
+
+ 2925 013d 03       		.uleb128 0x3
+ 2926 013e 0E       		.uleb128 0xe
+ 2927 013f 3A       		.uleb128 0x3a
+ 2928 0140 0B       		.uleb128 0xb
+ 2929 0141 3B       		.uleb128 0x3b
+ 2930 0142 0B       		.uleb128 0xb
+ 2931 0143 27       		.uleb128 0x27
+ 2932 0144 19       		.uleb128 0x19
+ 2933 0145 49       		.uleb128 0x49
+ 2934 0146 13       		.uleb128 0x13
+ 2935 0147 11       		.uleb128 0x11
+ 2936 0148 01       		.uleb128 0x1
+ 2937 0149 12       		.uleb128 0x12
+ 2938 014a 06       		.uleb128 0x6
+ 2939 014b 40       		.uleb128 0x40
+ 2940 014c 18       		.uleb128 0x18
+ 2941 014d 9642     		.uleb128 0x2116
+ 2942 014f 19       		.uleb128 0x19
+ 2943 0150 01       		.uleb128 0x1
+ 2944 0151 13       		.uleb128 0x13
+ 2945 0152 00       		.byte	0
+ 2946 0153 00       		.byte	0
+ 2947 0154 17       		.uleb128 0x17
+ 2948 0155 898201   		.uleb128 0x4109
+ 2949 0158 01       		.byte	0x1
+ 2950 0159 11       		.uleb128 0x11
+ 2951 015a 01       		.uleb128 0x1
+ 2952 015b 31       		.uleb128 0x31
+ 2953 015c 13       		.uleb128 0x13
+ 2954 015d 01       		.uleb128 0x1
+ 2955 015e 13       		.uleb128 0x13
+ 2956 015f 00       		.byte	0
+ 2957 0160 00       		.byte	0
+ 2958 0161 18       		.uleb128 0x18
+ 2959 0162 2E       		.uleb128 0x2e
+ 2960 0163 01       		.byte	0x1
+ 2961 0164 3F       		.uleb128 0x3f
+ 2962 0165 19       		.uleb128 0x19
+ 2963 0166 03       		.uleb128 0x3
+ 2964 0167 0E       		.uleb128 0xe
+ 2965 0168 3A       		.uleb128 0x3a
+ 2966 0169 0B       		.uleb128 0xb
+ 2967 016a 3B       		.uleb128 0x3b
+ 2968 016b 05       		.uleb128 0x5
+ 2969 016c 27       		.uleb128 0x27
+ 2970 016d 19       		.uleb128 0x19
+ 2971 016e 49       		.uleb128 0x49
+ 2972 016f 13       		.uleb128 0x13
+ 2973 0170 8701     		.uleb128 0x87
+ 2974 0172 19       		.uleb128 0x19
+ 2975 0173 11       		.uleb128 0x11
+ 2976 0174 01       		.uleb128 0x1
+ 2977 0175 12       		.uleb128 0x12
+ 2978 0176 06       		.uleb128 0x6
+ 2979 0177 40       		.uleb128 0x40
+ 2980 0178 18       		.uleb128 0x18
+ 2981 0179 9642     		.uleb128 0x2116
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 61
+
+
+ 2982 017b 19       		.uleb128 0x19
+ 2983 017c 01       		.uleb128 0x1
+ 2984 017d 13       		.uleb128 0x13
+ 2985 017e 00       		.byte	0
+ 2986 017f 00       		.byte	0
+ 2987 0180 19       		.uleb128 0x19
+ 2988 0181 34       		.uleb128 0x34
+ 2989 0182 00       		.byte	0
+ 2990 0183 03       		.uleb128 0x3
+ 2991 0184 08       		.uleb128 0x8
+ 2992 0185 3A       		.uleb128 0x3a
+ 2993 0186 0B       		.uleb128 0xb
+ 2994 0187 3B       		.uleb128 0x3b
+ 2995 0188 05       		.uleb128 0x5
+ 2996 0189 49       		.uleb128 0x49
+ 2997 018a 13       		.uleb128 0x13
+ 2998 018b 02       		.uleb128 0x2
+ 2999 018c 17       		.uleb128 0x17
+ 3000 018d 00       		.byte	0
+ 3001 018e 00       		.byte	0
+ 3002 018f 1A       		.uleb128 0x1a
+ 3003 0190 34       		.uleb128 0x34
+ 3004 0191 00       		.byte	0
+ 3005 0192 03       		.uleb128 0x3
+ 3006 0193 0E       		.uleb128 0xe
+ 3007 0194 3A       		.uleb128 0x3a
+ 3008 0195 0B       		.uleb128 0xb
+ 3009 0196 3B       		.uleb128 0x3b
+ 3010 0197 05       		.uleb128 0x5
+ 3011 0198 49       		.uleb128 0x49
+ 3012 0199 13       		.uleb128 0x13
+ 3013 019a 02       		.uleb128 0x2
+ 3014 019b 17       		.uleb128 0x17
+ 3015 019c 00       		.byte	0
+ 3016 019d 00       		.byte	0
+ 3017 019e 1B       		.uleb128 0x1b
+ 3018 019f 01       		.uleb128 0x1
+ 3019 01a0 01       		.byte	0x1
+ 3020 01a1 49       		.uleb128 0x49
+ 3021 01a2 13       		.uleb128 0x13
+ 3022 01a3 01       		.uleb128 0x1
+ 3023 01a4 13       		.uleb128 0x13
+ 3024 01a5 00       		.byte	0
+ 3025 01a6 00       		.byte	0
+ 3026 01a7 1C       		.uleb128 0x1c
+ 3027 01a8 21       		.uleb128 0x21
+ 3028 01a9 00       		.byte	0
+ 3029 01aa 49       		.uleb128 0x49
+ 3030 01ab 13       		.uleb128 0x13
+ 3031 01ac 2F       		.uleb128 0x2f
+ 3032 01ad 0B       		.uleb128 0xb
+ 3033 01ae 00       		.byte	0
+ 3034 01af 00       		.byte	0
+ 3035 01b0 1D       		.uleb128 0x1d
+ 3036 01b1 34       		.uleb128 0x34
+ 3037 01b2 00       		.byte	0
+ 3038 01b3 03       		.uleb128 0x3
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 62
+
+
+ 3039 01b4 0E       		.uleb128 0xe
+ 3040 01b5 3A       		.uleb128 0x3a
+ 3041 01b6 0B       		.uleb128 0xb
+ 3042 01b7 3B       		.uleb128 0x3b
+ 3043 01b8 0B       		.uleb128 0xb
+ 3044 01b9 49       		.uleb128 0x49
+ 3045 01ba 13       		.uleb128 0x13
+ 3046 01bb 3F       		.uleb128 0x3f
+ 3047 01bc 19       		.uleb128 0x19
+ 3048 01bd 02       		.uleb128 0x2
+ 3049 01be 18       		.uleb128 0x18
+ 3050 01bf 00       		.byte	0
+ 3051 01c0 00       		.byte	0
+ 3052 01c1 1E       		.uleb128 0x1e
+ 3053 01c2 35       		.uleb128 0x35
+ 3054 01c3 00       		.byte	0
+ 3055 01c4 49       		.uleb128 0x49
+ 3056 01c5 13       		.uleb128 0x13
+ 3057 01c6 00       		.byte	0
+ 3058 01c7 00       		.byte	0
+ 3059 01c8 1F       		.uleb128 0x1f
+ 3060 01c9 2E       		.uleb128 0x2e
+ 3061 01ca 00       		.byte	0
+ 3062 01cb 3F       		.uleb128 0x3f
+ 3063 01cc 19       		.uleb128 0x19
+ 3064 01cd 3C       		.uleb128 0x3c
+ 3065 01ce 19       		.uleb128 0x19
+ 3066 01cf 6E       		.uleb128 0x6e
+ 3067 01d0 0E       		.uleb128 0xe
+ 3068 01d1 03       		.uleb128 0x3
+ 3069 01d2 0E       		.uleb128 0xe
+ 3070 01d3 3A       		.uleb128 0x3a
+ 3071 01d4 0B       		.uleb128 0xb
+ 3072 01d5 3B       		.uleb128 0x3b
+ 3073 01d6 05       		.uleb128 0x5
+ 3074 01d7 00       		.byte	0
+ 3075 01d8 00       		.byte	0
+ 3076 01d9 20       		.uleb128 0x20
+ 3077 01da 2E       		.uleb128 0x2e
+ 3078 01db 00       		.byte	0
+ 3079 01dc 3F       		.uleb128 0x3f
+ 3080 01dd 19       		.uleb128 0x19
+ 3081 01de 3C       		.uleb128 0x3c
+ 3082 01df 19       		.uleb128 0x19
+ 3083 01e0 6E       		.uleb128 0x6e
+ 3084 01e1 0E       		.uleb128 0xe
+ 3085 01e2 03       		.uleb128 0x3
+ 3086 01e3 0E       		.uleb128 0xe
+ 3087 01e4 3A       		.uleb128 0x3a
+ 3088 01e5 0B       		.uleb128 0xb
+ 3089 01e6 3B       		.uleb128 0x3b
+ 3090 01e7 0B       		.uleb128 0xb
+ 3091 01e8 00       		.byte	0
+ 3092 01e9 00       		.byte	0
+ 3093 01ea 21       		.uleb128 0x21
+ 3094 01eb 2E       		.uleb128 0x2e
+ 3095 01ec 00       		.byte	0
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 63
+
+
+ 3096 01ed 3F       		.uleb128 0x3f
+ 3097 01ee 19       		.uleb128 0x19
+ 3098 01ef 3C       		.uleb128 0x3c
+ 3099 01f0 19       		.uleb128 0x19
+ 3100 01f1 6E       		.uleb128 0x6e
+ 3101 01f2 0E       		.uleb128 0xe
+ 3102 01f3 03       		.uleb128 0x3
+ 3103 01f4 0E       		.uleb128 0xe
+ 3104 01f5 3A       		.uleb128 0x3a
+ 3105 01f6 0B       		.uleb128 0xb
+ 3106 01f7 3B       		.uleb128 0x3b
+ 3107 01f8 0B       		.uleb128 0xb
+ 3108 01f9 6E       		.uleb128 0x6e
+ 3109 01fa 0E       		.uleb128 0xe
+ 3110 01fb 00       		.byte	0
+ 3111 01fc 00       		.byte	0
+ 3112 01fd 00       		.byte	0
+ 3113              		.section	.debug_loc,"",%progbits
+ 3114              	.Ldebug_loc0:
+ 3115              	.LLST0:
+ 3116 0000 08000000 		.4byte	.LVL1
+ 3117 0004 0A000000 		.4byte	.LVL2
+ 3118 0008 0100     		.2byte	0x1
+ 3119 000a 50       		.byte	0x50
+ 3120 000b 0A000000 		.4byte	.LVL2
+ 3121 000f 48000000 		.4byte	.LVL10
+ 3122 0013 0100     		.2byte	0x1
+ 3123 0015 55       		.byte	0x55
+ 3124 0016 00000000 		.4byte	0
+ 3125 001a 00000000 		.4byte	0
+ 3126              	.LLST1:
+ 3127 001e 18000000 		.4byte	.LVL4
+ 3128 0022 1A000000 		.4byte	.LVL5
+ 3129 0026 0100     		.2byte	0x1
+ 3130 0028 54       		.byte	0x54
+ 3131 0029 24000000 		.4byte	.LVL6
+ 3132 002d 66000000 		.4byte	.LVL13
+ 3133 0031 0100     		.2byte	0x1
+ 3134 0033 54       		.byte	0x54
+ 3135 0034 00000000 		.4byte	0
+ 3136 0038 00000000 		.4byte	0
+ 3137              	.LLST2:
+ 3138 003c 40000000 		.4byte	.LVL8
+ 3139 0040 45000000 		.4byte	.LVL9-1
+ 3140 0044 0100     		.2byte	0x1
+ 3141 0046 50       		.byte	0x50
+ 3142 0047 00000000 		.4byte	0
+ 3143 004b 00000000 		.4byte	0
+ 3144              	.LLST3:
+ 3145 004f 48000000 		.4byte	.LVL10
+ 3146 0053 53000000 		.4byte	.LVL11-1
+ 3147 0057 0100     		.2byte	0x1
+ 3148 0059 50       		.byte	0x50
+ 3149 005a 53000000 		.4byte	.LVL11-1
+ 3150 005e 8A000000 		.4byte	.LVL16
+ 3151 0062 0100     		.2byte	0x1
+ 3152 0064 55       		.byte	0x55
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 64
+
+
+ 3153 0065 00000000 		.4byte	0
+ 3154 0069 00000000 		.4byte	0
+ 3155              	.LLST4:
+ 3156 006d 86000000 		.4byte	.LVL15
+ 3157 0071 8C000000 		.4byte	.LVL17
+ 3158 0075 0600     		.2byte	0x6
+ 3159 0077 9E       		.byte	0x9e
+ 3160 0078 04       		.uleb128 0x4
+ 3161 0079 00000000 		.4byte	0
+ 3162 007d 8C000000 		.4byte	.LVL17
+ 3163 0081 9C000000 		.4byte	.LVL19
+ 3164 0085 0100     		.2byte	0x1
+ 3165 0087 55       		.byte	0x55
+ 3166 0088 9C000000 		.4byte	.LVL19
+ 3167 008c A0000000 		.4byte	.LVL21
+ 3168 0090 0100     		.2byte	0x1
+ 3169 0092 50       		.byte	0x50
+ 3170 0093 A0000000 		.4byte	.LVL21
+ 3171 0097 C4000000 		.4byte	.LVL26
+ 3172 009b 0100     		.2byte	0x1
+ 3173 009d 55       		.byte	0x55
+ 3174 009e 00000000 		.4byte	0
+ 3175 00a2 00000000 		.4byte	0
+ 3176              	.LLST5:
+ 3177 00a6 86000000 		.4byte	.LVL15
+ 3178 00aa 8C000000 		.4byte	.LVL17
+ 3179 00ae 0200     		.2byte	0x2
+ 3180 00b0 30       		.byte	0x30
+ 3181 00b1 9F       		.byte	0x9f
+ 3182 00b2 8C000000 		.4byte	.LVL17
+ 3183 00b6 9E000000 		.4byte	.LVL20
+ 3184 00ba 0100     		.2byte	0x1
+ 3185 00bc 54       		.byte	0x54
+ 3186 00bd A0000000 		.4byte	.LVL21
+ 3187 00c1 B8000000 		.4byte	.LVL24
+ 3188 00c5 0100     		.2byte	0x1
+ 3189 00c7 54       		.byte	0x54
+ 3190 00c8 00000000 		.4byte	0
+ 3191 00cc 00000000 		.4byte	0
+ 3192              	.LLST6:
+ 3193 00d0 00000000 		.4byte	.LVL27
+ 3194 00d4 08000000 		.4byte	.LVL29
+ 3195 00d8 0100     		.2byte	0x1
+ 3196 00da 50       		.byte	0x50
+ 3197 00db 08000000 		.4byte	.LVL29
+ 3198 00df 1C000000 		.4byte	.LFE36
+ 3199 00e3 0400     		.2byte	0x4
+ 3200 00e5 F3       		.byte	0xf3
+ 3201 00e6 01       		.uleb128 0x1
+ 3202 00e7 50       		.byte	0x50
+ 3203 00e8 9F       		.byte	0x9f
+ 3204 00e9 00000000 		.4byte	0
+ 3205 00ed 00000000 		.4byte	0
+ 3206              	.LLST7:
+ 3207 00f1 00000000 		.4byte	.LVL27
+ 3208 00f5 0A000000 		.4byte	.LVL30
+ 3209 00f9 0100     		.2byte	0x1
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 65
+
+
+ 3210 00fb 51       		.byte	0x51
+ 3211 00fc 0A000000 		.4byte	.LVL30
+ 3212 0100 14000000 		.4byte	.LVL33
+ 3213 0104 0100     		.2byte	0x1
+ 3214 0106 55       		.byte	0x55
+ 3215 0107 14000000 		.4byte	.LVL33
+ 3216 010b 1C000000 		.4byte	.LFE36
+ 3217 010f 0100     		.2byte	0x1
+ 3218 0111 51       		.byte	0x51
+ 3219 0112 00000000 		.4byte	0
+ 3220 0116 00000000 		.4byte	0
+ 3221              	.LLST8:
+ 3222 011a 00000000 		.4byte	.LVL27
+ 3223 011e 08000000 		.4byte	.LVL29
+ 3224 0122 0100     		.2byte	0x1
+ 3225 0124 52       		.byte	0x52
+ 3226 0125 08000000 		.4byte	.LVL29
+ 3227 0129 1A000000 		.4byte	.LVL35
+ 3228 012d 0100     		.2byte	0x1
+ 3229 012f 56       		.byte	0x56
+ 3230 0130 1A000000 		.4byte	.LVL35
+ 3231 0134 1C000000 		.4byte	.LFE36
+ 3232 0138 0100     		.2byte	0x1
+ 3233 013a 50       		.byte	0x50
+ 3234 013b 00000000 		.4byte	0
+ 3235 013f 00000000 		.4byte	0
+ 3236              	.LLST9:
+ 3237 0143 04000000 		.4byte	.LVL28
+ 3238 0147 08000000 		.4byte	.LVL29
+ 3239 014b 0200     		.2byte	0x2
+ 3240 014d 30       		.byte	0x30
+ 3241 014e 9F       		.byte	0x9f
+ 3242 014f 08000000 		.4byte	.LVL29
+ 3243 0153 1A000000 		.4byte	.LVL34
+ 3244 0157 0100     		.2byte	0x1
+ 3245 0159 54       		.byte	0x54
+ 3246 015a 00000000 		.4byte	0
+ 3247 015e 00000000 		.4byte	0
+ 3248              	.LLST10:
+ 3249 0162 00000000 		.4byte	.LVL37
+ 3250 0166 07000000 		.4byte	.LVL38-1
+ 3251 016a 0100     		.2byte	0x1
+ 3252 016c 50       		.byte	0x50
+ 3253 016d 07000000 		.4byte	.LVL38-1
+ 3254 0171 58000000 		.4byte	.LFE40
+ 3255 0175 0600     		.2byte	0x6
+ 3256 0177 F3       		.byte	0xf3
+ 3257 0178 03       		.uleb128 0x3
+ 3258 0179 F5       		.byte	0xf5
+ 3259 017a 00       		.uleb128 0
+ 3260 017b 25       		.uleb128 0x25
+ 3261 017c 9F       		.byte	0x9f
+ 3262 017d 00000000 		.4byte	0
+ 3263 0181 00000000 		.4byte	0
+ 3264              	.LLST11:
+ 3265 0185 22000000 		.4byte	.LVL43
+ 3266 0189 27000000 		.4byte	.LVL44-1
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 66
+
+
+ 3267 018d 0100     		.2byte	0x1
+ 3268 018f 50       		.byte	0x50
+ 3269 0190 27000000 		.4byte	.LVL44-1
+ 3270 0194 3E000000 		.4byte	.LVL48
+ 3271 0198 0100     		.2byte	0x1
+ 3272 019a 54       		.byte	0x54
+ 3273 019b 3E000000 		.4byte	.LVL48
+ 3274 019f 58000000 		.4byte	.LFE40
+ 3275 01a3 0100     		.2byte	0x1
+ 3276 01a5 50       		.byte	0x50
+ 3277 01a6 00000000 		.4byte	0
+ 3278 01aa 00000000 		.4byte	0
+ 3279              	.LLST12:
+ 3280 01ae 10000000 		.4byte	.LVL50
+ 3281 01b2 14000000 		.4byte	.LVL51
+ 3282 01b6 0100     		.2byte	0x1
+ 3283 01b8 50       		.byte	0x50
+ 3284 01b9 14000000 		.4byte	.LVL51
+ 3285 01bd 28010000 		.4byte	.LVL88
+ 3286 01c1 0100     		.2byte	0x1
+ 3287 01c3 55       		.byte	0x55
+ 3288 01c4 00000000 		.4byte	0
+ 3289 01c8 00000000 		.4byte	0
+ 3290              	.LLST13:
+ 3291 01cc 42000000 		.4byte	.LVL56
+ 3292 01d0 28010000 		.4byte	.LVL87
+ 3293 01d4 0100     		.2byte	0x1
+ 3294 01d6 56       		.byte	0x56
+ 3295 01d7 00000000 		.4byte	0
+ 3296 01db 00000000 		.4byte	0
+ 3297              	.LLST14:
+ 3298 01df 48000000 		.4byte	.LVL58
+ 3299 01e3 4B000000 		.4byte	.LVL59-1
+ 3300 01e7 0100     		.2byte	0x1
+ 3301 01e9 50       		.byte	0x50
+ 3302 01ea 00000000 		.4byte	0
+ 3303 01ee 00000000 		.4byte	0
+ 3304              	.LLST15:
+ 3305 01f2 66000000 		.4byte	.LVL63
+ 3306 01f6 6A000000 		.4byte	.LVL64
+ 3307 01fa 0100     		.2byte	0x1
+ 3308 01fc 50       		.byte	0x50
+ 3309 01fd 6A000000 		.4byte	.LVL64
+ 3310 0201 D8000000 		.4byte	.LVL73
+ 3311 0205 0100     		.2byte	0x1
+ 3312 0207 54       		.byte	0x54
+ 3313 0208 00000000 		.4byte	0
+ 3314 020c 00000000 		.4byte	0
+ 3315              	.LLST16:
+ 3316 0210 66000000 		.4byte	.LVL63
+ 3317 0214 D0000000 		.4byte	.LVL71
+ 3318 0218 0600     		.2byte	0x6
+ 3319 021a 9E       		.byte	0x9e
+ 3320 021b 04       		.uleb128 0x4
+ 3321 021c 00000000 		.4byte	0
+ 3322 0220 D0000000 		.4byte	.LVL71
+ 3323 0224 D5000000 		.4byte	.LVL72-1
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 67
+
+
+ 3324 0228 0100     		.2byte	0x1
+ 3325 022a 50       		.byte	0x50
+ 3326 022b 00000000 		.4byte	0
+ 3327 022f 00000000 		.4byte	0
+ 3328              	.LLST17:
+ 3329 0233 D8000000 		.4byte	.LVL73
+ 3330 0237 DD000000 		.4byte	.LVL74-1
+ 3331 023b 0100     		.2byte	0x1
+ 3332 023d 50       		.byte	0x50
+ 3333 023e DD000000 		.4byte	.LVL74-1
+ 3334 0242 14010000 		.4byte	.LVL83
+ 3335 0246 0100     		.2byte	0x1
+ 3336 0248 54       		.byte	0x54
+ 3337 0249 00000000 		.4byte	0
+ 3338 024d 00000000 		.4byte	0
+ 3339              	.LLST18:
+ 3340 0251 14010000 		.4byte	.LVL83
+ 3341 0255 24010000 		.4byte	.LVL86
+ 3342 0259 0100     		.2byte	0x1
+ 3343 025b 54       		.byte	0x54
+ 3344 025c 24010000 		.4byte	.LVL86
+ 3345 0260 27010000 		.4byte	.LVL87-1
+ 3346 0264 0100     		.2byte	0x1
+ 3347 0266 50       		.byte	0x50
+ 3348 0267 00000000 		.4byte	0
+ 3349 026b 00000000 		.4byte	0
+ 3350              	.LLST19:
+ 3351 026f 1E010000 		.4byte	.LVL85
+ 3352 0273 24010000 		.4byte	.LVL86
+ 3353 0277 0100     		.2byte	0x1
+ 3354 0279 50       		.byte	0x50
+ 3355 027a 00000000 		.4byte	0
+ 3356 027e 00000000 		.4byte	0
+ 3357              	.LLST20:
+ 3358 0282 00000000 		.4byte	.LVL89
+ 3359 0286 2C000000 		.4byte	.LVL95
+ 3360 028a 0100     		.2byte	0x1
+ 3361 028c 50       		.byte	0x50
+ 3362 028d 2C000000 		.4byte	.LVL95
+ 3363 0291 90000000 		.4byte	.LVL115
+ 3364 0295 0100     		.2byte	0x1
+ 3365 0297 54       		.byte	0x54
+ 3366 0298 90000000 		.4byte	.LVL115
+ 3367 029c A0000000 		.4byte	.LFE42
+ 3368 02a0 0600     		.2byte	0x6
+ 3369 02a2 F3       		.byte	0xf3
+ 3370 02a3 03       		.uleb128 0x3
+ 3371 02a4 F5       		.byte	0xf5
+ 3372 02a5 00       		.uleb128 0
+ 3373 02a6 25       		.uleb128 0x25
+ 3374 02a7 9F       		.byte	0x9f
+ 3375 02a8 00000000 		.4byte	0
+ 3376 02ac 00000000 		.4byte	0
+ 3377              	.LLST21:
+ 3378 02b0 32000000 		.4byte	.LVL97
+ 3379 02b4 35000000 		.4byte	.LVL98-1
+ 3380 02b8 0100     		.2byte	0x1
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 68
+
+
+ 3381 02ba 50       		.byte	0x50
+ 3382 02bb 35000000 		.4byte	.LVL98-1
+ 3383 02bf 78000000 		.4byte	.LVL112
+ 3384 02c3 0100     		.2byte	0x1
+ 3385 02c5 56       		.byte	0x56
+ 3386 02c6 00000000 		.4byte	0
+ 3387 02ca 00000000 		.4byte	0
+ 3388              	.LLST22:
+ 3389 02ce 38000000 		.4byte	.LVL99
+ 3390 02d2 64000000 		.4byte	.LVL107
+ 3391 02d6 0100     		.2byte	0x1
+ 3392 02d8 55       		.byte	0x55
+ 3393 02d9 00000000 		.4byte	0
+ 3394 02dd 00000000 		.4byte	0
+ 3395              	.LLST23:
+ 3396 02e1 5A000000 		.4byte	.LVL105
+ 3397 02e5 6A000000 		.4byte	.LVL108
+ 3398 02e9 0100     		.2byte	0x1
+ 3399 02eb 57       		.byte	0x57
+ 3400 02ec 6A000000 		.4byte	.LVL108
+ 3401 02f0 90000000 		.4byte	.LVL116
+ 3402 02f4 0100     		.2byte	0x1
+ 3403 02f6 55       		.byte	0x55
+ 3404 02f7 00000000 		.4byte	0
+ 3405 02fb 00000000 		.4byte	0
+ 3406              	.LLST24:
+ 3407 02ff 64000000 		.4byte	.LVL107
+ 3408 0303 6A000000 		.4byte	.LVL108
+ 3409 0307 0100     		.2byte	0x1
+ 3410 0309 55       		.byte	0x55
+ 3411 030a 6A000000 		.4byte	.LVL108
+ 3412 030e 6C000000 		.4byte	.LVL109
+ 3413 0312 0100     		.2byte	0x1
+ 3414 0314 50       		.byte	0x50
+ 3415 0315 00000000 		.4byte	0
+ 3416 0319 00000000 		.4byte	0
+ 3417              	.LLST25:
+ 3418 031d 0A000000 		.4byte	.LVL90
+ 3419 0321 0E000000 		.4byte	.LVL91
+ 3420 0325 0200     		.2byte	0x2
+ 3421 0327 30       		.byte	0x30
+ 3422 0328 9F       		.byte	0x9f
+ 3423 0329 0E000000 		.4byte	.LVL91
+ 3424 032d 1A000000 		.4byte	.LVL92
+ 3425 0331 0100     		.2byte	0x1
+ 3426 0333 53       		.byte	0x53
+ 3427 0334 1C000000 		.4byte	.LVL93
+ 3428 0338 22000000 		.4byte	.LVL94
+ 3429 033c 0100     		.2byte	0x1
+ 3430 033e 53       		.byte	0x53
+ 3431 033f 00000000 		.4byte	0
+ 3432 0343 00000000 		.4byte	0
+ 3433              	.LLST26:
+ 3434 0347 0A000000 		.4byte	.LVL146
+ 3435 034b 0E000000 		.4byte	.LVL147
+ 3436 034f 0200     		.2byte	0x2
+ 3437 0351 30       		.byte	0x30
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 69
+
+
+ 3438 0352 9F       		.byte	0x9f
+ 3439 0353 0E000000 		.4byte	.LVL147
+ 3440 0357 24000000 		.4byte	.LVL150
+ 3441 035b 0100     		.2byte	0x1
+ 3442 035d 54       		.byte	0x54
+ 3443 035e 26000000 		.4byte	.LVL151
+ 3444 0362 74000000 		.4byte	.LVL164
+ 3445 0366 0100     		.2byte	0x1
+ 3446 0368 54       		.byte	0x54
+ 3447 0369 00000000 		.4byte	0
+ 3448 036d 00000000 		.4byte	0
+ 3449              	.LLST27:
+ 3450 0371 86000000 		.4byte	.LVL167
+ 3451 0375 9A000000 		.4byte	.LVL172
+ 3452 0379 0100     		.2byte	0x1
+ 3453 037b 55       		.byte	0x55
+ 3454 037c 00000000 		.4byte	0
+ 3455 0380 00000000 		.4byte	0
+ 3456              	.LLST28:
+ 3457 0384 8C000000 		.4byte	.LVL169
+ 3458 0388 AE000000 		.4byte	.LVL176
+ 3459 038c 0100     		.2byte	0x1
+ 3460 038e 54       		.byte	0x54
+ 3461 038f 00000000 		.4byte	0
+ 3462 0393 00000000 		.4byte	0
+ 3463              	.LLST29:
+ 3464 0397 AC000000 		.4byte	.LVL175
+ 3465 039b B4000000 		.4byte	.LVL177
+ 3466 039f 0100     		.2byte	0x1
+ 3467 03a1 50       		.byte	0x50
+ 3468 03a2 B4000000 		.4byte	.LVL177
+ 3469 03a6 10010000 		.4byte	.LVL190
+ 3470 03aa 0200     		.2byte	0x2
+ 3471 03ac 91       		.byte	0x91
+ 3472 03ad 5C       		.sleb128 -36
+ 3473 03ae 00000000 		.4byte	0
+ 3474 03b2 00000000 		.4byte	0
+ 3475              	.LLST30:
+ 3476 03b6 BE000000 		.4byte	.LVL180
+ 3477 03ba C4000000 		.4byte	.LVL181
+ 3478 03be 0100     		.2byte	0x1
+ 3479 03c0 50       		.byte	0x50
+ 3480 03c1 C4000000 		.4byte	.LVL181
+ 3481 03c5 10010000 		.4byte	.LVL190
+ 3482 03c9 0100     		.2byte	0x1
+ 3483 03cb 57       		.byte	0x57
+ 3484 03cc 00000000 		.4byte	0
+ 3485 03d0 00000000 		.4byte	0
+ 3486              		.section	.debug_aranges,"",%progbits
+ 3487 0000 5C000000 		.4byte	0x5c
+ 3488 0004 0200     		.2byte	0x2
+ 3489 0006 00000000 		.4byte	.Ldebug_info0
+ 3490 000a 04       		.byte	0x4
+ 3491 000b 00       		.byte	0
+ 3492 000c 0000     		.2byte	0
+ 3493 000e 0000     		.2byte	0
+ 3494 0010 00000000 		.4byte	.LFB39
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 70
+
+
+ 3495 0014 E0000000 		.4byte	.LFE39-.LFB39
+ 3496 0018 00000000 		.4byte	.LFB36
+ 3497 001c 1C000000 		.4byte	.LFE36-.LFB36
+ 3498 0020 00000000 		.4byte	.LFB37
+ 3499 0024 38000000 		.4byte	.LFE37-.LFB37
+ 3500 0028 00000000 		.4byte	.LFB38
+ 3501 002c 24000000 		.4byte	.LFE38-.LFB38
+ 3502 0030 00000000 		.4byte	.LFB40
+ 3503 0034 58000000 		.4byte	.LFE40-.LFB40
+ 3504 0038 00000000 		.4byte	.LFB41
+ 3505 003c 60010000 		.4byte	.LFE41-.LFB41
+ 3506 0040 00000000 		.4byte	.LFB42
+ 3507 0044 A0000000 		.4byte	.LFE42-.LFB42
+ 3508 0048 00000000 		.4byte	.LFB43
+ 3509 004c 78010000 		.4byte	.LFE43-.LFB43
+ 3510 0050 00000000 		.4byte	.LFB44
+ 3511 0054 44010000 		.4byte	.LFE44-.LFB44
+ 3512 0058 00000000 		.4byte	0
+ 3513 005c 00000000 		.4byte	0
+ 3514              		.section	.debug_ranges,"",%progbits
+ 3515              	.Ldebug_ranges0:
+ 3516 0000 86000000 		.4byte	.LBB4
+ 3517 0004 88000000 		.4byte	.LBE4
+ 3518 0008 8A000000 		.4byte	.LBB5
+ 3519 000c AA000000 		.4byte	.LBE5
+ 3520 0010 00000000 		.4byte	0
+ 3521 0014 00000000 		.4byte	0
+ 3522 0018 00000000 		.4byte	.LFB39
+ 3523 001c E0000000 		.4byte	.LFE39
+ 3524 0020 00000000 		.4byte	.LFB36
+ 3525 0024 1C000000 		.4byte	.LFE36
+ 3526 0028 00000000 		.4byte	.LFB37
+ 3527 002c 38000000 		.4byte	.LFE37
+ 3528 0030 00000000 		.4byte	.LFB38
+ 3529 0034 24000000 		.4byte	.LFE38
+ 3530 0038 00000000 		.4byte	.LFB40
+ 3531 003c 58000000 		.4byte	.LFE40
+ 3532 0040 00000000 		.4byte	.LFB41
+ 3533 0044 60010000 		.4byte	.LFE41
+ 3534 0048 00000000 		.4byte	.LFB42
+ 3535 004c A0000000 		.4byte	.LFE42
+ 3536 0050 00000000 		.4byte	.LFB43
+ 3537 0054 78010000 		.4byte	.LFE43
+ 3538 0058 00000000 		.4byte	.LFB44
+ 3539 005c 44010000 		.4byte	.LFE44
+ 3540 0060 00000000 		.4byte	0
+ 3541 0064 00000000 		.4byte	0
+ 3542              		.section	.debug_line,"",%progbits
+ 3543              	.Ldebug_line0:
+ 3544 0000 EE030000 		.section	.debug_str,"MS",%progbits,1
+ 3544      02005102 
+ 3544      00000201 
+ 3544      FB0E0D00 
+ 3544      01010101 
+ 3545              	.LASF19:
+ 3546 0000 6C6F6E67 		.ascii	"long double\000"
+ 3546      20646F75 
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 71
+
+
+ 3546      626C6500 
+ 3547              	.LASF74:
+ 3548 000c 50574D5F 		.ascii	"PWM_Motor_WritePeriod\000"
+ 3548      4D6F746F 
+ 3548      725F5772 
+ 3548      69746550 
+ 3548      6572696F 
+ 3549              	.LASF85:
+ 3550 0022 5F5F6275 		.ascii	"__builtin_puts\000"
+ 3550      696C7469 
+ 3550      6E5F7075 
+ 3550      747300
+ 3551              	.LASF51:
+ 3552 0031 64656275 		.ascii	"debug_period\000"
+ 3552      675F7065 
+ 3552      72696F64 
+ 3552      00
+ 3553              	.LASF69:
+ 3554 003e 4C45445F 		.ascii	"LED_B_Write\000"
+ 3554      425F5772 
+ 3554      69746500 
+ 3555              	.LASF42:
+ 3556 004a 53797354 		.ascii	"SysTickISRCallback\000"
+ 3556      69636B49 
+ 3556      53524361 
+ 3556      6C6C6261 
+ 3556      636B00
+ 3557              	.LASF3:
+ 3558 005d 73686F72 		.ascii	"short int\000"
+ 3558      7420696E 
+ 3558      7400
+ 3559              	.LASF57:
+ 3560 0067 73706565 		.ascii	"speed_button_toggle\000"
+ 3560      645F6275 
+ 3560      74746F6E 
+ 3560      5F746F67 
+ 3560      676C6500 
+ 3561              	.LASF41:
+ 3562 007b 636F6D70 		.ascii	"compare\000"
+ 3562      61726500 
+ 3563              	.LASF50:
+ 3564 0083 74617267 		.ascii	"target_rpm\000"
+ 3564      65745F72 
+ 3564      706D00
+ 3565              	.LASF83:
+ 3566 008e 6D61696E 		.ascii	"main\000"
+ 3566      00
+ 3567              	.LASF64:
+ 3568 0093 50574D5F 		.ascii	"PWM_Motor_WriteCompare\000"
+ 3568      4D6F746F 
+ 3568      725F5772 
+ 3568      69746543 
+ 3568      6F6D7061 
+ 3569              	.LASF62:
+ 3570 00aa 50574D5F 		.ascii	"PWM_Motor_ReadPeriod\000"
+ 3570      4D6F746F 
+ 3570      725F5265 
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 72
+
+
+ 3570      61645065 
+ 3570      72696F64 
+ 3571              	.LASF28:
+ 3572 00bf 5F777269 		.ascii	"_write\000"
+ 3572      746500
+ 3573              	.LASF5:
+ 3574 00c6 5F5F7569 		.ascii	"__uint16_t\000"
+ 3574      6E743136 
+ 3574      5F7400
+ 3575              	.LASF26:
+ 3576 00d1 66696C65 		.ascii	"file\000"
+ 3576      00
+ 3577              	.LASF39:
+ 3578 00d6 6D696E5F 		.ascii	"min_compare\000"
+ 3578      636F6D70 
+ 3578      61726500 
+ 3579              	.LASF52:
+ 3580 00e2 64656275 		.ascii	"debug_instant_rpm\000"
+ 3580      675F696E 
+ 3580      7374616E 
+ 3580      745F7270 
+ 3580      6D00
+ 3581              	.LASF67:
+ 3582 00f4 4C45445F 		.ascii	"LED_R_Write\000"
+ 3582      525F5772 
+ 3582      69746500 
+ 3583              	.LASF13:
+ 3584 0100 75696E74 		.ascii	"uint8_t\000"
+ 3584      385F7400 
+ 3585              	.LASF82:
+ 3586 0108 46697665 		.ascii	"Five_ms_ISR\000"
+ 3586      5F6D735F 
+ 3586      49535200 
+ 3587              	.LASF21:
+ 3588 0114 6C617374 		.ascii	"last_capture\000"
+ 3588      5F636170 
+ 3588      74757265 
+ 3588      00
+ 3589              	.LASF24:
+ 3590 0121 696E7374 		.ascii	"instant_freq\000"
+ 3590      616E745F 
+ 3590      66726571 
+ 3590      00
+ 3591              	.LASF29:
+ 3592 012e 52504D5F 		.ascii	"RPM_to_Duty\000"
+ 3592      746F5F44 
+ 3592      75747900 
+ 3593              	.LASF0:
+ 3594 013a 666C6F61 		.ascii	"float\000"
+ 3594      7400
+ 3595              	.LASF38:
+ 3596 0140 6E65775F 		.ascii	"new_compare\000"
+ 3596      636F6D70 
+ 3596      61726500 
+ 3597              	.LASF10:
+ 3598 014c 6C6F6E67 		.ascii	"long long int\000"
+ 3598      206C6F6E 
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 73
+
+
+ 3598      6720696E 
+ 3598      7400
+ 3599              	.LASF56:
+ 3600 015a 73706565 		.ascii	"speed_button_flag\000"
+ 3600      645F6275 
+ 3600      74746F6E 
+ 3600      5F666C61 
+ 3600      6700
+ 3601              	.LASF32:
+ 3602 016c 42616E67 		.ascii	"BangBang_Speed_Control\000"
+ 3602      42616E67 
+ 3602      5F537065 
+ 3602      65645F43 
+ 3602      6F6E7472 
+ 3603              	.LASF75:
+ 3604 0183 54696D65 		.ascii	"Timer_Start\000"
+ 3604      725F5374 
+ 3604      61727400 
+ 3605              	.LASF7:
+ 3606 018f 6C6F6E67 		.ascii	"long int\000"
+ 3606      20696E74 
+ 3606      00
+ 3607              	.LASF40:
+ 3608 0198 5365745F 		.ascii	"Set_Motor_RPM\000"
+ 3608      4D6F746F 
+ 3608      725F5250 
+ 3608      4D00
+ 3609              	.LASF49:
+ 3610 01a6 63757272 		.ascii	"current_fg_freq\000"
+ 3610      656E745F 
+ 3610      66675F66 
+ 3610      72657100 
+ 3611              	.LASF23:
+ 3612 01b6 70657269 		.ascii	"period\000"
+ 3612      6F6400
+ 3613              	.LASF72:
+ 3614 01bd 43795379 		.ascii	"CySysTickSetCallback\000"
+ 3614      73546963 
+ 3614      6B536574 
+ 3614      43616C6C 
+ 3614      6261636B 
+ 3615              	.LASF60:
+ 3616 01d2 54696D65 		.ascii	"Timer_ClearInterrupt\000"
+ 3616      725F436C 
+ 3616      65617249 
+ 3616      6E746572 
+ 3616      72757074 
+ 3617              	.LASF2:
+ 3618 01e7 756E7369 		.ascii	"unsigned char\000"
+ 3618      676E6564 
+ 3618      20636861 
+ 3618      7200
+ 3619              	.LASF61:
+ 3620 01f5 55415254 		.ascii	"UART_Debug_SpiUartWriteTxData\000"
+ 3620      5F446562 
+ 3620      75675F53 
+ 3620      70695561 
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 74
+
+
+ 3620      72745772 
+ 3621              	.LASF54:
+ 3622 0213 53706565 		.ascii	"Speed_Control_Timer_Reload\000"
+ 3622      645F436F 
+ 3622      6E74726F 
+ 3622      6C5F5469 
+ 3622      6D65725F 
+ 3623              	.LASF35:
+ 3624 022e 63757272 		.ascii	"current_duty\000"
+ 3624      656E745F 
+ 3624      64757479 
+ 3624      00
+ 3625              	.LASF25:
+ 3626 023b 696E7374 		.ascii	"instant_rpm\000"
+ 3626      616E745F 
+ 3626      72706D00 
+ 3627              	.LASF79:
+ 3628 0247 474E5520 		.ascii	"GNU C11 5.4.1 20160609 (release) [ARM/embedded-5-br"
+ 3628      43313120 
+ 3628      352E342E 
+ 3628      31203230 
+ 3628      31363036 
+ 3629 027a 616E6368 		.ascii	"anch revision 237715] -mcpu=cortex-m0 -mthumb -g -O"
+ 3629      20726576 
+ 3629      6973696F 
+ 3629      6E203233 
+ 3629      37373135 
+ 3630 02ad 67202D66 		.ascii	"g -ffunction-sections -ffat-lto-objects\000"
+ 3630      66756E63 
+ 3630      74696F6E 
+ 3630      2D736563 
+ 3630      74696F6E 
+ 3631              	.LASF1:
+ 3632 02d5 7369676E 		.ascii	"signed char\000"
+ 3632      65642063 
+ 3632      68617200 
+ 3633              	.LASF11:
+ 3634 02e1 6C6F6E67 		.ascii	"long long unsigned int\000"
+ 3634      206C6F6E 
+ 3634      6720756E 
+ 3634      7369676E 
+ 3634      65642069 
+ 3635              	.LASF15:
+ 3636 02f8 75696E74 		.ascii	"uint32_t\000"
+ 3636      33325F74 
+ 3636      00
+ 3637              	.LASF66:
+ 3638 0301 53706565 		.ascii	"Speed_button_Read\000"
+ 3638      645F6275 
+ 3638      74746F6E 
+ 3638      5F526561 
+ 3638      6400
+ 3639              	.LASF12:
+ 3640 0313 756E7369 		.ascii	"unsigned int\000"
+ 3640      676E6564 
+ 3640      20696E74 
+ 3640      00
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 75
+
+
+ 3641              	.LASF71:
+ 3642 0320 43795379 		.ascii	"CySysTickGetCallback\000"
+ 3642      73546963 
+ 3642      6B476574 
+ 3642      43616C6C 
+ 3642      6261636B 
+ 3643              	.LASF9:
+ 3644 0335 6C6F6E67 		.ascii	"long unsigned int\000"
+ 3644      20756E73 
+ 3644      69676E65 
+ 3644      6420696E 
+ 3644      7400
+ 3645              	.LASF84:
+ 3646 0347 70757473 		.ascii	"puts\000"
+ 3646      00
+ 3647              	.LASF27:
+ 3648 034c 46697665 		.ascii	"FiveMsCount\000"
+ 3648      4D73436F 
+ 3648      756E7400 
+ 3649              	.LASF30:
+ 3650 0358 64757479 		.ascii	"duty\000"
+ 3650      00
+ 3651              	.LASF58:
+ 3652 035d 73706565 		.ascii	"speed_button_state\000"
+ 3652      645F6275 
+ 3652      74746F6E 
+ 3652      5F737461 
+ 3652      746500
+ 3653              	.LASF55:
+ 3654 0370 53706565 		.ascii	"Speed_Button_Debounce_Timer_Reload\000"
+ 3654      645F4275 
+ 3654      74746F6E 
+ 3654      5F446562 
+ 3654      6F756E63 
+ 3655              	.LASF18:
+ 3656 0393 63686172 		.ascii	"char\000"
+ 3656      00
+ 3657              	.LASF14:
+ 3658 0398 75696E74 		.ascii	"uint16_t\000"
+ 3658      31365F74 
+ 3658      00
+ 3659              	.LASF65:
+ 3660 03a1 7072696E 		.ascii	"printf\000"
+ 3660      746600
+ 3661              	.LASF37:
+ 3662 03a8 6E65775F 		.ascii	"new_duty\000"
+ 3662      64757479 
+ 3662      00
+ 3663              	.LASF81:
+ 3664 03b1 433A5C55 		.ascii	"C:\\Users\\leliu\\Desktop\\motor_test_48V\\motor_te"
+ 3664      73657273 
+ 3664      5C6C656C 
+ 3664      69755C44 
+ 3664      65736B74 
+ 3665 03df 73742E63 		.ascii	"st.cydsn\000"
+ 3665      7964736E 
+ 3665      00
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 76
+
+
+ 3666              	.LASF6:
+ 3667 03e8 73686F72 		.ascii	"short unsigned int\000"
+ 3667      7420756E 
+ 3667      7369676E 
+ 3667      65642069 
+ 3667      6E7400
+ 3668              	.LASF43:
+ 3669 03fb 52656164 		.ascii	"Read_Button_status\000"
+ 3669      5F427574 
+ 3669      746F6E5F 
+ 3669      73746174 
+ 3669      757300
+ 3670              	.LASF76:
+ 3671 040e 6973725F 		.ascii	"isr_capture_StartEx\000"
+ 3671      63617074 
+ 3671      7572655F 
+ 3671      53746172 
+ 3671      74457800 
+ 3672              	.LASF47:
+ 3673 0422 72706D5F 		.ascii	"rpm_history_valid_count\000"
+ 3673      68697374 
+ 3673      6F72795F 
+ 3673      76616C69 
+ 3673      645F636F 
+ 3674              	.LASF22:
+ 3675 043a 63757272 		.ascii	"current_capture\000"
+ 3675      656E745F 
+ 3675      63617074 
+ 3675      75726500 
+ 3676              	.LASF31:
+ 3677 044a 54435057 		.ascii	"TCPWM_Capture_ISR\000"
+ 3677      4D5F4361 
+ 3677      70747572 
+ 3677      655F4953 
+ 3677      5200
+ 3678              	.LASF16:
+ 3679 045c 75696E74 		.ascii	"uint32\000"
+ 3679      333200
+ 3680              	.LASF80:
+ 3681 0463 6D61696E 		.ascii	"main.c\000"
+ 3681      2E6300
+ 3682              	.LASF53:
+ 3683 046a 44656275 		.ascii	"Debug_Uart_Send_timer_reload\000"
+ 3683      675F5561 
+ 3683      72745F53 
+ 3683      656E645F 
+ 3683      74696D65 
+ 3684              	.LASF68:
+ 3685 0487 4C45445F 		.ascii	"LED_G_Write\000"
+ 3685      475F5772 
+ 3685      69746500 
+ 3686              	.LASF17:
+ 3687 0493 646F7562 		.ascii	"double\000"
+ 3687      6C6500
+ 3688              	.LASF63:
+ 3689 049a 50574D5F 		.ascii	"PWM_Motor_ReadCompare\000"
+ 3689      4D6F746F 
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 77
+
+
+ 3689      725F5265 
+ 3689      6164436F 
+ 3689      6D706172 
+ 3690              	.LASF8:
+ 3691 04b0 5F5F7569 		.ascii	"__uint32_t\000"
+ 3691      6E743332 
+ 3691      5F7400
+ 3692              	.LASF73:
+ 3693 04bb 50574D5F 		.ascii	"PWM_Motor_Start\000"
+ 3693      4D6F746F 
+ 3693      725F5374 
+ 3693      61727400 
+ 3694              	.LASF48:
+ 3695 04cb 63757272 		.ascii	"current_rpm\000"
+ 3695      656E745F 
+ 3695      72706D00 
+ 3696              	.LASF34:
+ 3697 04d7 63757272 		.ascii	"current_compare\000"
+ 3697      656E745F 
+ 3697      636F6D70 
+ 3697      61726500 
+ 3698              	.LASF77:
+ 3699 04e7 55415254 		.ascii	"UART_Debug_Start\000"
+ 3699      5F446562 
+ 3699      75675F53 
+ 3699      74617274 
+ 3699      00
+ 3700              	.LASF45:
+ 3701 04f8 72706D5F 		.ascii	"rpm_history\000"
+ 3701      68697374 
+ 3701      6F727900 
+ 3702              	.LASF59:
+ 3703 0504 54696D65 		.ascii	"Timer_ReadCapture\000"
+ 3703      725F5265 
+ 3703      61644361 
+ 3703      70747572 
+ 3703      6500
+ 3704              	.LASF46:
+ 3705 0516 72706D5F 		.ascii	"rpm_history_index\000"
+ 3705      68697374 
+ 3705      6F72795F 
+ 3705      696E6465 
+ 3705      7800
+ 3706              	.LASF20:
+ 3707 0528 73697A65 		.ascii	"sizetype\000"
+ 3707      74797065 
+ 3707      00
+ 3708              	.LASF70:
+ 3709 0531 43795379 		.ascii	"CySysTickStart\000"
+ 3709      73546963 
+ 3709      6B537461 
+ 3709      727400
+ 3710              	.LASF36:
+ 3711 0540 64757479 		.ascii	"duty_change\000"
+ 3711      5F636861 
+ 3711      6E676500 
+ 3712              	.LASF33:
+ARM GAS  C:\Users\leliu\AppData\Local\Temp\ccmfQzoN.s 			page 78
+
+
+ 3713 054c 6572726F 		.ascii	"error\000"
+ 3713      7200
+ 3714              	.LASF78:
+ 3715 0552 43794465 		.ascii	"CyDelay\000"
+ 3715      6C617900 
+ 3716              	.LASF44:
+ 3717 055a 61637475 		.ascii	"actual_duty\000"
+ 3717      616C5F64 
+ 3717      75747900 
+ 3718              	.LASF4:
+ 3719 0566 5F5F7569 		.ascii	"__uint8_t\000"
+ 3719      6E74385F 
+ 3719      7400
+ 3720              		.ident	"GCC: (GNU Tools for ARM Embedded Processors) 5.4.1 20160609 (release) [ARM/embedded-5-bran

@@ -1,0 +1,100 @@
+/*******************************************************************************
+* File Name: FG.c  
+* Version 2.20
+*
+* Description:
+*  This file contains APIs to set up the Pins component for low power modes.
+*
+* Note:
+*
+********************************************************************************
+* Copyright 2015, Cypress Semiconductor Corporation.  All rights reserved.
+* You may use this file only in accordance with the license, terms, conditions, 
+* disclaimers, and limitations in the end user license agreement accompanying 
+* the software package with which this file was provided.
+*******************************************************************************/
+
+#include "cytypes.h"
+#include "FG.h"
+
+static FG_BACKUP_STRUCT  FG_backup = {0u, 0u, 0u};
+
+
+/*******************************************************************************
+* Function Name: FG_Sleep
+****************************************************************************//**
+*
+* \brief Stores the pin configuration and prepares the pin for entering chip 
+*  deep-sleep/hibernate modes. This function applies only to SIO and USBIO pins.
+*  It should not be called for GPIO or GPIO_OVT pins.
+*
+* <b>Note</b> This function is available in PSoC 4 only.
+*
+* \return 
+*  None 
+*  
+* \sideeffect
+*  For SIO pins, this function configures the pin input threshold to CMOS and
+*  drive level to Vddio. This is needed for SIO pins when in device 
+*  deep-sleep/hibernate modes.
+*
+* \funcusage
+*  \snippet FG_SUT.c usage_FG_Sleep_Wakeup
+*******************************************************************************/
+void FG_Sleep(void)
+{
+    #if defined(FG__PC)
+        FG_backup.pcState = FG_PC;
+    #else
+        #if (CY_PSOC4_4200L)
+            /* Save the regulator state and put the PHY into suspend mode */
+            FG_backup.usbState = FG_CR1_REG;
+            FG_USB_POWER_REG |= FG_USBIO_ENTER_SLEEP;
+            FG_CR1_REG &= FG_USBIO_CR1_OFF;
+        #endif
+    #endif
+    #if defined(CYIPBLOCK_m0s8ioss_VERSION) && defined(FG__SIO)
+        FG_backup.sioState = FG_SIO_REG;
+        /* SIO requires unregulated output buffer and single ended input buffer */
+        FG_SIO_REG &= (uint32)(~FG_SIO_LPM_MASK);
+    #endif  
+}
+
+
+/*******************************************************************************
+* Function Name: FG_Wakeup
+****************************************************************************//**
+*
+* \brief Restores the pin configuration that was saved during Pin_Sleep(). This 
+* function applies only to SIO and USBIO pins. It should not be called for
+* GPIO or GPIO_OVT pins.
+*
+* For USBIO pins, the wakeup is only triggered for falling edge interrupts.
+*
+* <b>Note</b> This function is available in PSoC 4 only.
+*
+* \return 
+*  None
+*  
+* \funcusage
+*  Refer to FG_Sleep() for an example usage.
+*******************************************************************************/
+void FG_Wakeup(void)
+{
+    #if defined(FG__PC)
+        FG_PC = FG_backup.pcState;
+    #else
+        #if (CY_PSOC4_4200L)
+            /* Restore the regulator state and come out of suspend mode */
+            FG_USB_POWER_REG &= FG_USBIO_EXIT_SLEEP_PH1;
+            FG_CR1_REG = FG_backup.usbState;
+            FG_USB_POWER_REG &= FG_USBIO_EXIT_SLEEP_PH2;
+        #endif
+    #endif
+    #if defined(CYIPBLOCK_m0s8ioss_VERSION) && defined(FG__SIO)
+        FG_SIO_REG = FG_backup.sioState;
+    #endif
+}
+
+
+/* [] END OF FILE */
